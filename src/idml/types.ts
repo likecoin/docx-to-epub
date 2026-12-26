@@ -1,0 +1,144 @@
+import type { FontClass } from "../types.js";
+import type { ParaLook } from "./looks.js";
+
+/** A box from the top left of its page, in points. */
+export interface Box {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+/** The class of a font, 仿宋 ("f") being apart: a passage in it stands out from a text in 明體, though a book may be set in it throughout. */
+export type PrintFont = FontClass | "f";
+
+/** How a run of text is set, apart from its paragraph. */
+export interface Marks {
+  bold: boolean;
+  italic: boolean;
+  underline: boolean;
+  strike: boolean;
+  dots: boolean;
+  position: "super" | "sub" | null;
+  font: PrintFont;
+  /** The reading set beside it. */
+  ruby: string | null;
+  /** The address it links to. */
+  link: string | null;
+}
+
+export type Inline =
+  /** `isAuto` for a number or sign that InDesign draws, which its file does not have. */
+  | { kind: "text"; text: string; marks: Marks; isAuto?: true; /** For a number set small and off its line, as that of a note is by hand. */ isLifted?: true }
+  | { kind: "break" }
+  /** Where the text refers to a note, by the note's id. */
+  | { kind: "note"; id: string }
+  /** A picture anchored in the text, by its `Graphic.id`; `ornament` is alike for the same small shape or file. */
+  | { kind: "graphic"; id: string; ornament: string | null }
+  /** The end of a table's cell, or with `isWithin` of a paragraph in one, which keeps its words apart from the next. */
+  | { kind: "gap"; isWithin?: true };
+
+export interface StoryPara {
+  /** Where in its text the first tab stands, which may set a label apart in a column of its own. */
+  tab?: number;
+  /** What stands before the letter of the first line that its other lines are set in to, by the sign for it. */
+  setInHere?: string;
+  /** After how many letters of it a tab parts its words, as in a row of a table. */
+  columnsAt?: number[];
+  /** Whether it may begin with such a label, but too few lines around it do to tell. */
+  isLabelUnsure?: boolean;
+  /** Whether it is of a note typed at the foot of a page that no mark in the text refers to. */
+  isLooseNote?: boolean;
+  story: string;
+  inlines: Inline[];
+  styleName: string;
+  /** The character style that all its words are in. */
+  charStyle?: string;
+  /** The size and weight most of its characters are set in, null when it has none. */
+  size: number | null;
+  /** The size of each of its lines, where breaks within it part them. */
+  lineSizes?: (number | undefined)[];
+  bold: boolean;
+  align: "align-center" | "align-right" | null;
+  look: ParaLook;
+  /** The colours its characters are set in. */
+  colours?: string[];
+  /** The number InDesign draws before it, with the signs around it. */
+  number?: string;
+  /** The letters left out of it, as no one knows what signs they are in their font. */
+  unknownSigns?: string[];
+  /** Whether InDesign starts a new page or frame at it. */
+  startsPage: boolean;
+  /** The empty paragraphs right before it. */
+  blanks: number;
+  /** The table it is a row of, counted from 1 in the book, null outside tables. */
+  table: number | null;
+  /** Of such a row with cells that have nothing in them, whether each cell has. */
+  cellsAmong?: boolean[];
+}
+
+/** Text of the file that is not in the EPUB, and why. */
+export interface LeftOut {
+  reason: "master" | "hidden" | "pasteboard" | "no-frame" | "not-in-pdf" | "running-head" | "endnote-story" | "contents" | "note-number" | "note-title" | "in-picture" | "title-ornament" | "overset";
+  /** One paragraph. */
+  text: string;
+  /** The page it is on as InDesign names it, null when on none. */
+  page: string | null;
+}
+
+/** A note typed at the foot of a page or the end of a chapter, as the file has it, which became one of the book: what the check works out the rest from. */
+export interface TypedNote {
+  /** The paragraph its mark is in, with what stands before the mark and the mark itself. */
+  paragraph: string;
+  before: string;
+  mark: string;
+  /** What the note is typed as, its number included unless that is in a frame of its own. */
+  body: string[];
+  number: string;
+  isNumberApart: boolean;
+}
+
+export interface TextFrame {
+  story: string;
+  page: number;
+  box: Box;
+  /** The columns its text runs through, where more than one. */
+  columns?: number;
+}
+
+/** A shape that is drawn and holds no picture: a ground, a frame or a line. */
+export interface DrawnShape {
+  page: number;
+  box: Box;
+  isLine: boolean;
+  colour: string;
+  /** Of one that is filled and has none in it: how much of its colour, from 0 to 1, and the text in it, null for a shape that takes none. */
+  fill?: { tint: number; story: string | null };
+}
+
+/** A placed picture, with the shape that shows it. */
+export interface Graphic {
+  id: string;
+  page: number;
+  /** All the pages it covers, `page` among them. */
+  pages: number[];
+  /** Those it only bleeds onto. */
+  bled?: number[];
+  /** Its visible box, from the top left of `page`. */
+  box: Box;
+  /** All of it, where the shape it is pasted into shows less. */
+  whole?: Box;
+  /** Whether its caption is printed over it, so that images alone are to be drawn. */
+  isUnderCaption?: boolean;
+  /** The name of the file it was placed from. */
+  file: string;
+}
+
+export interface LayoutPage {
+  name: string;
+  /** Where its top left stands in the file, by which the pages of a spread are laid out. */
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
