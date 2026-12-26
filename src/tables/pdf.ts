@@ -12,11 +12,16 @@ export interface PdfText {
   str: string;
   transform: number[];
   width: number;
+  /** Its length where it is set vertically, which `dir` "ttb" tells. */
+  height?: number;
+  dir?: string;
 }
 
 export interface PdfPage {
   /** The corners of the page, in points. */
   view: number[];
+  /** Where the page is to be cut, in the same coordinates, as `pdfTrims` finds; without it the bleed is taken to be alike on all sides. */
+  trim?: number[];
   /** How far the page is turned to be read, in degrees clockwise, as `render` draws it; 0 unless given. */
   rotate?: number;
   items: PdfText[];
@@ -24,9 +29,26 @@ export interface PdfPage {
 
 /** Where a page's pictures stand, each as [left, bottom, right, top] in the coordinates of its text. */
 export interface PdfPictures {
+  /** As much of each as shows. */
   images: number[][];
+  /** Where all of each of `images` would stand, had nothing cut it; the same as `images` unless given. */
+  wholes?: number[][];
+  /** The width and height of all of each of `images` in pixels, null where not known. */
+  sizes?: (number[] | null)[];
+  /** How many letters are drawn before each of `images`, which hides those under it; 0 when it lets them show. */
+  hides?: number[];
+  /** How many letters the page draws in all, as `hides` counts them. */
+  letters?: number;
   /** Shapes with curves or slanted lines, which may be pictures too. */
   drawings: number[][];
+  /** How many outlines each of `drawings` has. */
+  parts?: number[];
+  /** Straight lines and plain boxes, as the lines of a table. */
+  rules?: number[][];
+  /** Whether leaving out text would not do: some is drawn as shapes, for its pattern or gradient, or is within a mask. */
+  hasDrawnText?: boolean;
+  /** Whether shapes or text mask something, which goes with them when they are left out. */
+  hasDrawnMask?: boolean;
 }
 
 /** A PDF opened by the caller, as this package brings no PDF reader. */
@@ -38,6 +60,8 @@ export interface PdfSource {
   pictures?(number: number): Promise<PdfPictures>;
   /** Draws a page on white, `scale` pixels to the point. */
   render(number: number, scale: number): Promise<Raster>;
+  /** Draws a page the same less its text, or only its images, and in either case less what `throughLetters` tells of; without it no picture is cut from under text. */
+  renderWithout?(number: number, scale: number, what: "text" | "all-but-images"): Promise<Raster>;
 }
 
 /** A character and where it stands, from the top left of its page, in points. */
@@ -86,8 +110,8 @@ function unitsOf(): Pick<PdfRead, "unit" | "shown"> & { read: PdfRead["unit"] } 
 
 type Point = [x: number, y: number];
 
-/** Where a point of a page stands when the page is drawn as it is read, from its top left. */
-function placing([left, bottom, right, top]: [number, number, number, number], rotate: number): (point: Point) => Point {
+/** Where a point of a page as it is stored stands on it as it is read, from its top left. */
+export function placing([left, bottom, right, top]: [number, number, number, number], rotate: number): (point: Point) => Point {
   switch (((rotate % 360) + 360) % 360) {
     case 90: return ([x, y]) => [y - bottom, x - left];
     case 180: return ([x, y]) => [right - x, y - bottom];
