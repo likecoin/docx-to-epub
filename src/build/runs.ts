@@ -59,14 +59,20 @@ function fontClass(rPr: Element | null): FontClass {
   const name = ["eastAsia", "ascii", "hAnsi", "cs"]
     .map((attr) => wAttr(fonts, attr))
     .find(Boolean);
-  if (!name) return "m";
+  return familyClass(name ?? "");
+}
+
+/** The class of a font by its family's name, null where that does not tell. */
+export function knownFamilyClass(name: string): FontClass | null {
   const family = name.split(",")[0]!.trim().replace(/^["']+|["']+$/g, "").toLowerCase();
   const matches = (keys: string[]): boolean => keys.some((key) => family.includes(key));
   if (matches(KAI)) return "k";
   if (matches(SANS)) return "g";
   if (matches(SERIF)) return "m";
-  return name.toLowerCase().includes("sans") ? "g" : "m";
+  return name.toLowerCase().includes("sans") ? "g" : null;
 }
+
+const familyClass = (name: string): FontClass => knownFamilyClass(name) ?? "m";
 
 /** The font class that holds the most characters, which is the body font. */
 export function dominantFontClass(paragraphs: Element[]): FontClass {
