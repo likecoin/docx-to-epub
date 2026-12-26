@@ -1,0 +1,295 @@
+import type { Element } from "@xmldom/xmldom";
+import { childElements, parseXml } from "../docx/xml.js";
+import { child, childrenOf, propertiesOf, type IdmlPackage } from "./package.js";
+import type { IdmlStyles } from "./styles.js";
+import type { Box, DrawnShape, Graphic, LayoutPage, TextFrame } from "./types.js";
+
+export type Matrix = [a: number, b: number, c: number, d: number, e: number, f: number];
+
+export const SAME: Matrix = [1, 0, 0, 1, 0, 0];
+
+/** `inner` first, then `outer`. */
+const times = ([a, b, c, d, e, f]: Matrix, [g, h, i, j, k, l]: Matrix): Matrix => [
+  a * g + b * i, a * h + b * j, c * g + d * i, c * h + d * j, e * g + f * i + k, e * h + f * j + l,
+];
+
+const matrixOf = (element: Element): Matrix => {
+  const values = (element.getAttribute("ItemTransform") ?? "").split(" ").map(Number);
+  return values.length === 6 && values.every(Number.isFinite) ? (values as Matrix) : SAME;
+};
+
+function boxAround(points: [number, number][], [a, b, c, d, e, f]: Matrix): Box {
+  const xs = points.map(([x, y]) => a * x + c * y + e);
+  const ys = points.map(([x, y]) => b * x + d * y + f);
+  return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
+}
+
+const geometryOf = (item: Element): Element | undefined => {
+  const own = child(item, "Properties");
+  return (own && child(own, "PathGeometry")) ?? undefined;
+};
+const cornersIn = (path: Element | undefined): [number, number][] =>
+  Array.from(path?.getElementsByTagName("PathPointType") ?? [], (point) => {
+    const [x = 0, y = 0] = (point.getAttribute("Anchor") ?? "").split(" ").map(Number);
+    return [x, y];
+  });
+
+/** The corners of a shape's own outline, not of what is inside it. */
+const outline = (shape: Element): [number, number][] => cornersIn(geometryOf(shape));
+
+/** Each outline that an item and those within it are drawn with, as they stand in the item's own place. */
+export function outlinesOf(item: Element, outer: Matrix = SAME): { item: Element; points: [number, number][] }[] {
+  const matrix = matrixWithin(item, outer);
+  const own = item.localName === "Group" ? [] : Array.from(geometryOf(item)?.getElementsByTagName("GeometryPathType") ?? [], (path) => ({
+    item,
+    points: cornersIn(path).map((point): [number, number] => {
+      const { x0, y0 } = boxAround([point], matrix);
+      return [x0, y0];
+    }),
+  }));
+  return [...own, ...childElements(item).filter(isItem).flatMap((inner) => outlinesOf(inner, matrix))];
+}
+
+/** What is within an item is set by its own matrix and by those around it. */
+export const matrixWithin = (item: Element, outer: Matrix): Matrix => times(matrixOf(item), outer);
+
+/** How wide and high an item is, in points. */
+export function sizeOfItem(item: Element, outer: Matrix = SAME): { width: number; height: number } {
+  const points = outline(item);
+  const { x0, y0, x1, y1 } = boxAround(points.length ? points : [[0, 0]], matrixWithin(item, outer));
+  return { width: x1 - x0, height: y1 - y0 };
+}
+
+/** What tells one drawn shape from another: its size and how many corners it has. */
+export function shapeOf(item: Element): { width: number; height: number; corners: number } {
+  const { width, height } = sizeOfItem(item);
+  return { width: Math.round(width), height: Math.round(height), corners: outline(item).length };
+}
+
+export const FRAMES: ReadonlySet<string> = new Set(["TextFrame", "EndnoteTextFrame"]);
+const SHAPES = new Set(["Rectangle", "Oval", "Polygon", "GraphicLine", "Button", "MultiStateObject"]);
+const PLACED = new Set(["Image", "PDF", "EPS", "ImportedPage", "WMF", "PICT", "SVG"]);
+
+export const isItem = (element: Element): boolean => FRAMES.has(element.localName!) || SHAPES.has(element.localName!) || element.localName === "Group";
+
+/** The name of the file a shape shows, null when none was placed in it. */
+export function placedFile(shape: Element): string | null {
+  const placed = childElements(shape).find(({ localName }) => PLACED.has(localName!));
+  if (!placed) return null;
+  const uri = child(placed, "Link")?.getAttribute("LinkResourceURI") ?? "";
+  const name = uri.split("/").at(-1) ?? "";
+  try {
+    return decodeURIComponent(name);
+  } catch {
+    return name;
+  }
+}
+
+export interface Layout {
+  pages: LayoutPage[];
+  /** In the order of the pages, each story's in the order its text runs through them. */
+  frames: TextFrame[];
+  graphics: Graphic[];
+  shapes: DrawnShape[];
+  /** The stories of frames that no page prints, and why. */
+  unprinted: Map<string, "hidden" | "pasteboard" | "master">;
+  hiddenLayers: Set<string>;
+  isRightToLeft: boolean;
+}
+
+/** What an item is set as, and the colour it draws of itself, as its ground or the line around it. */
+export function drawnAs(item: Element, styles: IdmlStyles): { set: ReturnType<typeof propertiesOf>; fill?: string; colour?: string } {
+  const set = new Map([...styles.of(item.getAttribute("AppliedObjectStyle") ?? ""), ...propertiesOf(item)]);
+  const fill = set.get("FillColor");
+  return { set, fill, colour: [fill, Number(set.get("StrokeWeight")) > 0 ? set.get("StrokeColor") : undefined].find((one) => one && one !== "Swatch/None" && one !== "Color/Paper") };
+}
+
+export const areaOf = ({ x0, y0, x1, y1 }: Box): number => Math.max(0, x1 - x0) * Math.max(0, y1 - y0);
+/** The same with across and down the other way round. */
+export const turned = ({ x0, y0, x1, y1 }: Box): Box => ({ x0: y0, y0: x0, x1: y1, y1: x1 });
+/** What two boxes share, which is no box when they are apart. */
+export const clipped = (a: Box, b: Box): Box => ({ x0: Math.max(a.x0, b.x0), y0: Math.max(a.y0, b.y0), x1: Math.min(a.x1, b.x1), y1: Math.min(a.y1, b.y1) });
+export const overlap = (a: Box, b: Box): number => areaOf(clipped(a, b));
+/** How alike two boxes are, from 0 to 1. */
+export const likeness = (a: Box, b: Box): number => overlap(a, b) / (areaOf(a) + areaOf(b) - overlap(a, b) || 1);
+export const around = (a: Box, b: Box): Box => ({ x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0), x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1) });
+export const shifted = ({ x0, y0, x1, y1 }: Box, across: number, down: number): Box => ({ x0: x0 + across, y0: y0 + down, x1: x1 + across, y1: y1 + down });
+
+/** Whether a point is in a box, or no further out of it than `out`. */
+export const holds = ({ x0, y0, x1, y1 }: Box, x: number, y: number, out = 0): boolean => x >= x0 - out && x <= x1 + out && y >= y0 - out && y <= y1 + out;
+
+/** Shapes nearer than this, in points, are of one picture. */
+const NEAR = 9;
+const isNear = (a: Box, b: Box): boolean => a.x0 - NEAR <= b.x1 && b.x0 - NEAR <= a.x1 && a.y0 - NEAR <= b.y1 && b.y0 - NEAR <= a.y1;
+
+/** Joins what touches or nearly does, until none is left to join. */
+export function joinedBy<T extends { box: Box }>(shapes: T[], join: (a: T, b: T) => T): T[] {
+  const out: T[] = [];
+  for (const shape of shapes) {
+    let own = shape;
+    for (let i = out.length - 1; i >= 0; i -= 1) {
+      const other = out[i]!;
+      if (!isNear(own.box, other.box)) continue;
+      own = join(own, other);
+      out.splice(i, 1);
+      i = out.length;
+    }
+    out.push(own);
+  }
+  return out;
+}
+
+/** A box of a PDF, which counts from the bottom, from the top left of its page. */
+export const fromPdf = ([x0, y0, x1, y1]: number[], view: number[]): Box => ({ x0: x0! - view[0]!, y0: view[3]! - y1!, x1: x1! - view[0]!, y1: view[3]! - y0! });
+
+/** A picture that only bleeds over the fold, by about 3 mm, is not on the page there. */
+const FOLD_BLEED = 14;
+/** Nor is one that goes over the fold about as far as it does over the other side of its page. */
+const BLEED_ALIKE = 1.5;
+/** No bleed is wider than this, in points. */
+const BLEED_MAX = 43;
+
+/** Whether an object is not printed, by its own setting or its layer's. */
+export const isHidden = (item: Element, layers: Set<string>): boolean =>
+  item.getAttribute("Visible") === "false" || item.getAttribute("Nonprinting") === "true" || layers.has(item.getAttribute("ItemLayer") ?? "");
+
+/** A shape no thicker than this, in points, is a line. */
+const LINE = 2;
+/** Half as thick as a line is taken to be. */
+const HAIR = 0.25;
+
+/** Where the text frames and pictures of a book stand. */
+export function readLayout(pkg: IdmlPackage, styles: IdmlStyles): Layout {
+  const map = parseXml(pkg.designmap).documentElement!;
+  const hiddenLayers = new Set(
+    childrenOf(map, "Layer")
+      .filter((layer) => layer.getAttribute("Visible") === "false" || layer.getAttribute("Printable") === "false")
+      .map((layer) => layer.getAttribute("Self") ?? ""),
+  );
+  const layout: Layout = {
+    pages: [], frames: [], graphics: [], shapes: [], unprinted: new Map(), hiddenLayers,
+    isRightToLeft: /PageBinding="RightToLeft"/.test(pkg.preferences),
+  };
+  for (const [, story] of pkg.masters.join("").matchAll(/\bParentStory="([^"]+)"/g)) layout.unprinted.set(story!, "master");
+  const threads = new Map<string, { frame: TextFrame; next: string; isFirst: boolean }>();
+  for (const xml of pkg.spreads) readSpread(child(parseXml(xml).documentElement!, "Spread")!, layout, threads, styles);
+  layout.frames = inThreads(threads);
+  for (const { story } of layout.frames) layout.unprinted.delete(story);
+  return layout;
+}
+
+function readSpread(spread: Element, layout: Layout, threads: Map<string, { frame: TextFrame; next: string; isFirst: boolean }>, styles: IdmlStyles): void {
+  const own = matrixOf(spread);
+  const first = layout.pages.length;
+  const boxes = childrenOf(spread, "Page").map((page): Box => {
+    const [top = 0, left = 0, bottom = 0, right = 0] = (page.getAttribute("GeometricBounds") ?? "").split(" ").map(Number);
+    const box = boxAround([[left, top], [right, top], [left, bottom], [right, bottom]], times(matrixOf(page), own));
+    const [name, file] = [page.getAttribute("Name") ?? "", page.getAttribute("BookFile")];
+    layout.pages.push({ name, label: file ? `${file}#${name}` : name, ...(file && { file: Number(file) }), left: box.x0, top: box.y0, width: box.x1 - box.x0, height: box.y1 - box.y0 });
+    return box;
+  });
+  const isShown = spread.getAttribute("SpreadHidden") !== "true";
+
+  /** The page that shows most of a box, and the box from its corner. */
+  const place = (box: Box): Pick<Graphic, "page" | "pages" | "bled" | "box"> | null => {
+    const shares = boxes.map((page) => overlap(box, page));
+    const most = Math.max(...shares);
+    // A frame without an area is a line.
+    const at = most > 0 ? shares.indexOf(most) : -1;
+    if (at < 0) return null;
+    const main = boxes[at]!;
+    const { x0, y0 } = main;
+    const over = (page: Box): number => (overlap(box, page) > 0 ? Math.min(box.x1, page.x1) - Math.max(box.x0, page.x0) : 0);
+    /** Whether it only bleeds over the fold, as it does over the other side of its page. */
+    const bleedsOn = (page: Box): boolean => over(page) <= Math.min(BLEED_MAX, BLEED_ALIKE * (page.x0 > main.x0 ? main.x0 - box.x0 : box.x1 - main.x1));
+    const pages = boxes.flatMap((page, i) => (i === at || (over(page) > FOLD_BLEED && !bleedsOn(page)) ? [first + i] : []));
+    const bled = boxes.flatMap((page, i) => (i !== at && over(page) > FOLD_BLEED && bleedsOn(page) ? [first + i] : []));
+    return { page: first + at, pages, ...(bled.length && { bled }), box: { x0: box.x0 - x0, y0: box.y0 - y0, x1: box.x1 - x0, y1: box.y1 - y0 } };
+  };
+  const leave = (item: Element, why: "hidden" | "pasteboard"): void => {
+    for (const frame of [item, ...Array.from(item.getElementsByTagName("*"))]) {
+      if (FRAMES.has(frame.localName!)) layout.unprinted.set(frame.getAttribute("ParentStory") ?? "", why);
+    }
+  };
+
+  /** Notes what an item draws of itself: its ground, or the line around it. */
+  const draw = (item: Element, placed: { page: number; pages: number[]; box: Box }): void => {
+    const { set, fill, colour } = drawnAs(item, styles);
+    const { x0, y0, x1, y1 } = placed.box;
+    const from = layout.pages[placed.page]!;
+    // A tint under 0 is that of the colour itself.
+    const percent = Number(set.get("FillTint") ?? -1);
+    const isFilled = colour === fill && !childElements(item).some(isItem);
+    const filled = isFilled && { fill: { tint: percent >= 0 ? percent / 100 : 1, story: FRAMES.has(item.localName!) ? (item.getAttribute("ParentStory") ?? "") : null } };
+    // One over the fold is on both pages.
+    if (colour) for (const page of placed.pages) {
+      const { left, top, width, height } = layout.pages[page]!;
+      const box = clipped(shifted(placed.box, from.left - left, from.top - top), { x0: 0, y0: 0, x1: width, y1: height });
+      layout.shapes.push({ page, box, isLine: Math.min(x1 - x0, y1 - y0) <= LINE, colour, ...filled });
+    }
+  };
+
+  /** `through` is the shape that `parent` is pasted into, which shows no more of it than its own box. */
+  const walk = (parent: Element, matrix: Matrix, through?: Box): void => {
+    for (const item of childElements(parent)) {
+      if (!isItem(item)) continue;
+      if (!isShown || isHidden(item, layout.hiddenLayers)) {
+        leave(item, "hidden");
+        continue;
+      }
+      const inner = times(matrixOf(item), matrix);
+      if (item.localName === "Group") {
+        walk(item, inner, through);
+        continue;
+      }
+      const points = outline(item);
+      const drawn = points.length ? boxAround(points, inner) : null;
+      // A line has no area, and would be on no page.
+      const whole = drawn && item.localName === "GraphicLine" ? { x0: drawn.x0 - HAIR, y0: drawn.y0 - HAIR, x1: drawn.x1 + HAIR, y1: drawn.y1 + HAIR } : drawn;
+      const seen = whole && through ? clipped(whole, through) : whole;
+      const placed = seen && place(seen);
+      if (!placed) {
+        leave(item, "pasteboard");
+        continue;
+      }
+      const id = item.getAttribute("Self") ?? "";
+      if (FRAMES.has(item.localName!)) {
+        const columns = Number(child(item, "TextFramePreference")?.getAttribute("TextColumnCount")) || 1;
+        const frame = { story: item.getAttribute("ParentStory") ?? "", page: placed.page, box: placed.box, ...(columns > 1 && { columns }) };
+        draw(item, placed);
+        threads.set(id, { frame, next: item.getAttribute("NextTextFrame") ?? "n", isFirst: (item.getAttribute("PreviousTextFrame") ?? "n") === "n" });
+        continue;
+      }
+      const file = placedFile(item);
+      if (file !== null) {
+        const { left, top } = layout.pages[placed.page]!;
+        layout.graphics.push({ id, ...placed, file, ...(seen !== whole && { whole: shifted(whole!, -left, -top) }) });
+      }
+      else draw(item, placed);
+      // What is pasted into a shape is shown through it.
+      walk(item, inner, seen!);
+    }
+  };
+  walk(spread, own);
+}
+
+/** The frames with each thread in its own order, at the place of its first frame. */
+function inThreads(threads: Map<string, { frame: TextFrame; next: string; isFirst: boolean }>): TextFrame[] {
+  const seen = new Set<string>();
+  const frames: TextFrame[] = [];
+  const follow = (from: string): void => {
+    for (let id = from; threads.has(id) && !seen.has(id); id = threads.get(id)!.next) {
+      seen.add(id);
+      frames.push(threads.get(id)!.frame);
+    }
+  };
+  for (const [id, { isFirst }] of threads) if (isFirst) follow(id);
+  // A thread whose start is on no page.
+  for (const id of threads.keys()) follow(id);
+  return frames;
+}
+
+/** Where a graphic lies as seen from a page, which may be the other one of its spread. */
+export function boxOn({ pages }: Layout, { box, page: main }: Pick<Graphic, "box" | "page">, page: number): Box {
+  return shifted(box, pages[main]!.left - pages[page]!.left, pages[main]!.top - pages[page]!.top);
+}
