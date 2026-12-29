@@ -1,3 +1,4 @@
+import { plainDigits } from "../text/letters.js";
 import type { ParaInfo } from "../types.js";
 
 export interface ChapterNumber {
@@ -68,7 +69,7 @@ export function isEndMark(text: string): boolean {
 
 /** 七十八, 一百零三, 一〇三, 廿一 or 78 as a number, null when it is none. */
 export function parseChineseNumber(value: string): number | null {
-  const ascii = value.replace(/[０-９]/g, (char) => String.fromCharCode(char.charCodeAt(0) - 0xfee0));
+  const ascii = plainDigits(value);
   if (/^[0-9]+$/.test(ascii)) return Number(ascii);
   const chars = Array.from(ascii.replace(/[廿卅]/g, (char) => SHORT_TENS[char]!));
   if (!chars.length || chars.some((char) => !(char in DIGITS) && !(char in UNITS))) return null;
@@ -96,6 +97,22 @@ export function chapterNumber(text: string): ChapterNumber | null {
   if (SENTENCE_END.test(rest)) return null;
   const n = parseChineseNumber(match[1]!);
   return n === null || n > NUMBER_MAX ? null : { unit: match[2]!, n };
+}
+
+const AFTER_COUNTER = "[\\s:：、.．—–\\-·・|｜「『《〈（(【“]";
+// 第二章誰在敲鐘 runs on without a mark, which only 章 is sure enough for.
+const NUMBERED_NAME = new RegExp(`^第\\s*${NUMERALS}\\s*(?:${COUNTERS}(?=$|${AFTER_COUNTER})|章(?![裡里內内中的是有和與与及]))`, "u");
+const LISTED_NAME = new RegExp(`^(?:[（(]${NUMERALS}[）)]|${NUMERALS}(?:[、\\u3000]|[:：.．](?![0-9０-９])))(?!${NUMERALS}、)`, "u");
+const ENGLISH_NAME = /^chapter\s+\d+(?=$|\s*[:.—–\-|])|^chapter\s+\d+\s(?!.*\.["'”’)]*$)/iu;
+const STATEMENT_END = /[。．.][」』”’"'）)\]】]*$/u;
+const ENGLISH_MAX_CHARS = 120;
+
+/** Whether a line opens as a numbered title does, however its name reads: 第二章 誰在敲鐘？ or 二、誰在敲鐘？, but not 第一回見面是甚麼時候？ or 二、我不同意。 */
+export function isNumberedTitle(text: string): boolean {
+  const line = text.trim();
+  const { length } = Array.from(line);
+  if (ENGLISH_NAME.test(line)) return length <= ENGLISH_MAX_CHARS;
+  return length <= TITLE_MAX_CHARS && (NUMBERED_NAME.test(line) || (LISTED_NAME.test(line) && !STATEMENT_END.test(line)));
 }
 
 // 「書名──第五章──題目」 or 《第五回》: the counter stands between separators or brackets.

@@ -42,7 +42,8 @@ export interface ParaInfo {
   text: string;
   styleId: string;
   styleName: string;
-  headingLevel: 0 | 1 | 2 | 3;
+  /** The fourth is only for a book made from InDesign. */
+  headingLevel: 0 | 1 | 2 | 3 | 4;
   fontSizePt: number | null;
   bold: boolean;
   centered: boolean;
@@ -58,6 +59,8 @@ export interface ReportItem {
   paragraph?: number;
   chapter?: string;
   detail?: string;
+  /** The pages of the PDF it is about, counted from 1, for a book made from InDesign. */
+  pages?: number[];
 }
 
 export interface AnalyzeResult {
@@ -191,6 +194,14 @@ export interface ImageRef {
   /** Where the picture first appears in the docx, for the report. */
   paragraph?: number;
   relId?: string;
+  /** Whether it has words in it, which must stay legible. */
+  hasWords?: boolean;
+  /** Whether it is a QR code. */
+  isCode?: boolean;
+  /** Whether it was put upright, and so is as wide as its place in print is high. */
+  isTurned?: boolean;
+  /** What that code says, mostly an address. */
+  code?: string;
   /** A table's picture, drawn at the size wanted, which is stored as it is. */
   isTable?: boolean;
 }
@@ -383,6 +394,15 @@ export interface EpubInput {
   cover?: CoverImage;
   /** Per-book CSS appended to 3ook-extra.css, as `houseAppendix` makes. */
   houseAppendix: string;
+  nav?: NavPlace;
+}
+
+/** What print says of its list of contents. */
+export interface NavPlace {
+  /** The chapter it stands before, by its position; unless given, the first with a heading. */
+  before?: number;
+  /** What it is called in Chinese. */
+  name?: string;
 }
 
 export interface ConservationFinding {

@@ -13,7 +13,7 @@ in the browser or in Node.
 It is a TypeScript port of an internal Python builder.
 
 - [Installation](#installation)
-- [Usage](#usage): [browser](#browser), [Node](#node), [command line](#command-line), [tables](#tables), [AI rules](#ai-rules)
+- [Usage](#usage): [browser](#browser), [Node](#node), [command line](#command-line), [tables](#tables), [AI rules](#ai-rules), [InDesign](#indesign)
 - [The report](#the-report)
 - [Word manuscript requirements](#word-manuscript-requirements) ([繁體中文](#word-稿件要求))
 - [Differences from the Python reference](#differences-from-the-python-reference)
@@ -37,6 +37,7 @@ The browser entry does not.
 | `@likecoin/docx-to-epub` | Browser; images are processed with `createImageBitmap` and `OffscreenCanvas` |
 | `@likecoin/docx-to-epub/node` | Node; same exports, images are processed with `sharp` |
 | `@likecoin/docx-to-epub/rules` | Prompt and helpers for AI heading detection |
+| `@likecoin/docx-to-epub/idml` | Browser; books from InDesign, see [InDesign](#indesign) |
 
 Each entry also has a CommonJS build for `require`, without type declarations: the declarations describe the ES modules.
 
@@ -237,6 +238,31 @@ for (const batch of chunkParagraphs(paragraphs)) {
 }
 const structure = [...labels.values()];
 ```
+
+### InDesign
+
+A mostly textual book can be made from its InDesign file, converted to IDML, and the PDF sent to print:
+
+```ts
+import { buildIdml, readIdml, titleInfos } from "@likecoin/docx-to-epub/idml";
+
+const book = await readIdml({ idml, pdf });
+// titleInfos(book) has a suggested headingLevel for each paragraph; let someone confirm them.
+const { epub, report } = await buildIdml({ book, pdf, cover, meta, structure });
+```
+
+`pdf` is a `PdfSource`, as for [tables](#tables), with `pictures`.
+Text comes from the IDML alone. The PDF tells which page each paragraph is on, proves the text, and gives the pictures.
+
+- The EPUB is always set horizontally.
+- Only pictures that stand on their own are put in. Those over a whole page or two, under text or over one another are listed in `pictures-skipped`, and pictures that only the PDF has in `pdf-only-picture`; their text stays in the book.
+- Tables of two columns or more, and lines set in three columns or more, are cut out of the PDF with their words for alternative text (`tables-pictured`). Those that cannot be told from what is around them, or have notes or pictures in them, become lines of text (`tables-as-text`, `format-not-kept`).
+- Pages of nearly one colour before the first title or after the imprint, which are endpapers, are left out and listed in `pictures-outside`; those there without words to say what they are, in `pictures-wordless`.
+- Notes typed at the foot of a page or the end of a chapter are linked where each has one mark. The others are listed in `typed-notes-loose` and `typed-notes-kept`.
+- Lines broken by hand because they are full in print are joined (`lines-joined`); those of English that may be verse are kept (`lines-unsure`).
+- Paragraphs are set as in print. Titles keep a colour that can be read on white; columns of text and other colours are not kept, and are listed in `format-not-kept`. Notes without a number in the margin follow a paragraph of their page, and are listed in `margin-notes`.
+- Whatever text is left out, such as running heads, the printed contents or text beside the page, is listed in `left-out-*` items.
+- A second reader, which shares no code with the first, proves that no character was lost (`conservation-failed`) and that each note belongs to its reference (`note-mismatch`).
 
 ## The report
 
