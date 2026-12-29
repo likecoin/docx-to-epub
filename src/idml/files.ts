@@ -5,7 +5,7 @@ import { readLayout } from "./layout.js";
 import { openIdml } from "./package.js";
 import { GRAM, gramsOf, lettersOf } from "./print.js";
 import type { BookPara, IdmlBook } from "./read.js";
-import { excerptOn, textOf } from "./stories.js";
+import { numberOfPara, excerptOn, textOf } from "./stories.js";
 import { IdmlStyles } from "./styles.js";
 import { folioOf } from "./types.js";
 
@@ -67,7 +67,7 @@ export function fileEndItems(paragraphs: BookPara[], levels: number[], files: Bo
   if (!open.length) return [];
   return [{
     level: "yellow", code: "file-end-open", message: `有 ${open.length} 份檔案的最後一段沒有句末標點，可能和下一份檔案的第一段是同一段；EPUB 沒有接合，請核對`,
-    detail: open.map((para) => excerptOn(numberOf(para.page), para)).join("\n"), pages: open.flatMap(({ page }) => numberOf(page) ?? []),
+    detail: open.map((para) => excerptOn(numberOf(para.page), para)).join("\n"), pages: open.flatMap((para) => numberOfPara(para, numberOf) ?? []),
   }];
 }
 

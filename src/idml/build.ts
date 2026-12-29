@@ -148,7 +148,8 @@ export async function buildIdmlWith(input: IdmlBuildInput, processor: ImageProce
     const { width, height } = book.layout.pages[page]!;
     return printedAt(book, { page, box: { x0: 0, y0: 0, x1: width, y1: height } });
   });
-  const settled = new Set([...front.alone, ...adverts.alone, ...design.openers.flatMap(({ number, isAlone }) => (isAlone ? [number] : []))]);
+  const alone = new Set(design.openers.flatMap(({ number, isAlone }) => (isAlone ? [number] : [])));
+  const settled = new Set([...front.alone, ...adverts.alone, ...alone]);
   const judged = (input.judged ?? []).filter(({ page }) => !settled.has(page.number));
   const framed = [...shown.pictures].flatMap(([id, one]) => (images.has(id) ? [one] : []));
   const chosen = await cutPlates(book, pdf, processor, judged, titles, count, { tables: [...diagrams, ...tables], whole, framed });
@@ -194,7 +195,7 @@ export async function buildIdmlWith(input: IdmlBuildInput, processor: ImageProce
   // Those of a picture that is not in the book are told of with it.
   const ofOthers = new Set([...inPlates, ...titles, ...book.contents, ...imprint.keys(), ...design.openers.flatMap(({ words }) => words), ...unplaced.flatMap(({ labels: own, caption }) => [...own, ...caption])]);
   const shownIn = [...inBook, ...plates.flatMap((one) => onSpread(book, one))];
-  const scattered = scatteredItems(book, book.layout.graphics, shownIn, ofOthers, isAskable, new Set([...chosen.settled].filter((number) => !chosen.left.includes(number))));
+  const scattered = scatteredItems(book, book.layout.graphics, shownIn, ofOthers, isAskable, new Set([...chosen.settled].filter((number) => !chosen.left.includes(number))), alone);
   // What went into a picture is in no margin of the book.
   const inMargin = (page: number): number | null => book.print[page + book.match.offset]?.number ?? null;
   const margins = marginItems(book, book.contents, inMargin, new Set([...inPlates, ...titles, ...scattered.labels, ...design.openers.flatMap(({ words }) => words)]));

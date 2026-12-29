@@ -5,7 +5,7 @@ import { areaOf, boxOn, clipped, overlap, shifted, type Layout } from "./layout.
 import { append } from "./lists.js";
 import { shownImages } from "./pictures.js";
 import { printedPage, type PrintedPage } from "./print.js";
-import type { Stories } from "./stories.js";
+import { pageName, type Stories } from "./stories.js";
 import type { Box, DrawnShape } from "./types.js";
 
 /** Of an image, this much lies on the shape it is the ground of. */
@@ -26,7 +26,7 @@ const NAMED = 12;
 const EDGES = 4;
 
 /** The colour half of the pixels are under and half above, in each channel. */
-function middleColour({ data, width }: Raster, { x0, y0, x1, y1 }: Box): number[] {
+export function middleColour({ data, width }: Raster, { x0, y0, x1, y1 }: Box): number[] {
   const counts = [0, 1, 2].map(() => new Uint32Array(256));
   for (let y = y0; y < y1; y += 1) for (let x = x0; x < x1; x += 1) for (let c = 0; c < 3; c += 1) counts[c]![data[(y * width + x) * 4 + c]!]! += 1;
   const half = ((x1 - x0) * (y1 - y0)) / 2;
@@ -152,7 +152,7 @@ export function groundItems({ count, pages, notes, notePages }: { count: number;
   if (isDesign) return [{ level: "green", code: "grounds-design", message: "幾乎每頁都有的底色是版面設計，沒有放入 EPUB" }];
   if (!count) return [];
   return [
-    { level: "green", code: "grounds-boxed", message: `有 ${count} 段有底色的文字已放入淺底框`, detail: `起始頁：PDF 第 ${pages.join("、")} 頁`, pages },
+    { level: "green", code: "grounds-boxed", message: `有 ${count} 段有底色的文字已放入淺底框`, detail: `起始頁：${pages.length ? `PDF 第 ${pages.join("、")} 頁` : pageName(null)}`, pages },
     ...(notes ? [{ level: "yellow" as const, code: "grounds-notes", message: `有 ${notes} 段印在底色以外的註文，已按次序移到淺底框之後，請核對`, pages: notePages }] : []),
   ];
 }

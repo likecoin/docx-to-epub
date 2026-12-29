@@ -10,12 +10,12 @@ import { jacketTexts, type JacketStory, type JacketText } from "./jacket.js";
 import { boxesOf } from "./boxes.js";
 import { printedBoxes, type PrintedBox } from "./print-boxes.js";
 import { boxedAmong, partsOf, settleLooseTitles, titleGroups, type BookPart, type TitleGroup } from "./title-groups.js";
-import { LARGER, PROSE, TITLE_CHARS, authorAt, bodyLook, isEntry, isNumber, isTitleStyle, printedContents, suggestTitles, type Entry, type Titles } from "./headings.js";
+import { LARGER, PROSE, TITLE_CHARS, authorAt, bodyLook, isEntry, isNumber, isTitleStyle, printedContents, suggestTitles, type Entry, type Level, type Titles } from "./headings.js";
 import { diagramsIn, SAID, type Diagram } from "./diagrams.js";
 import { settlePictures } from "./picture-places.js";
 import { pagedContents, type PagedContents } from "./toc.js";
 import { addBanners, settleBanners, tintedPages, type Banners, type Tinted } from "./page-grounds.js";
-import { breakAtTabs, closeLineEnds, joinCutSentences, joinFullLines, joinPartedSentences, joinWithinBrackets, partSources, widenDashes } from "./typeset.js";
+import { breakAtTabs, closeLineEnds, joinCutSentences, joinFullLines, joinPartedSentences, joinWithinBrackets, partSources, widenDashes, dashItems } from "./typeset.js";
 import { areaOf, around, clipped, fromPdf, holds, overlap, readLayout, shifted, turned, type Layout } from "./layout.js";
 import { isAddress } from "./addresses.js";
 import { anchoredPictures } from "./anchored.js";
@@ -27,6 +27,7 @@ import { oversetFrom } from "./overset.js";
 import { markCells, typed as typedRuns, unmarked, writeCharges, writeNumbers } from "./marks.js";
 import { joinBrokenTitles } from "./broken-titles.js";
 import { dropPlainTitles } from "./plain-titles.js";
+import { settleDividers } from "./dividers.js";
 import { possibleTitles, type PossibleTitles } from "./possible.js";
 import { settleColours } from "./voices.js";
 import { printFontItems } from "./print-font.js";
@@ -34,11 +35,13 @@ import { readColours } from "./colours.js";
 import { findGrounds, type Grounds } from "./grounds.js";
 import { fileEndItems, filePairItems, type BookFile } from "./files.js";
 import { openIdml } from "./package.js";
+import { dropBlankLines } from "./blank-lines.js";
+import { fillPages } from "./whole-pages.js";
 import { settleBlankSigns, unsureSignItems } from "./blank-signs.js";
 import { dropMissingLetters } from "./missing-letters.js";
 import { FLOW_FRAMES, matchVersions, versionItems } from "./align.js";
 import { EDGE, GRAM, compareWithPrint, findPlace, gramsOf, nearestPage, hiddenIn, PROBE_MIN, lettersOf, ownersOf, pageAt, printedLines, readPrint, uncovered, usualSize, type PageMatch, type Place, type PrintedPage } from "./print.js";
-import { excerptOn, isRun, readStories, notesOf, textOf } from "./stories.js";
+import { numberOfPara, pageName, excerptOn, isRun, readStories, notesOf, textOf } from "./stories.js";
 import { titleHeads, type EdgeText } from "./title-heads.js";
 import { bookTitlesIn } from "./title-page.js";
 import { uprightPdf } from "./upright.js";
@@ -57,6 +60,8 @@ export interface BookPara extends StoryPara {
   page: number;
   /** Where it begins in print, null when it was not found there. */
   place: Place | null;
+  /** Whether its page is only that where its story begins, as it was not found in print. */
+  isPageUnsure?: true;
   /** Whether it stands in a frame of its own, apart from the running text. */
   isPlaced: boolean;
   /** Whether it is the first on its page to begin there, after text that ended on another. */
@@ -121,7 +126,7 @@ export interface IdmlBook {
   /** What stands before those of them that the printed contents tells it of. */
   gaps: Titles["gaps"];
   /** The deepest level that the printed contents goes to, null where none was read. */
-  contentsLevel: Titles["contentsLevel"];
+  contentsLevel: Level | null;
   listed: Titles["listed"];
   /** What the imprint calls the book and whoever wrote it. */
   named: Named;
@@ -325,7 +330,10 @@ export async function readIdml({ idml: data, pdf: source, files = [], onPage }: 
   const { single: sorted, skipped: leftOutPictures } = sortPictures({ layout, print, offset: match.offset, stories, flow: flows.flat(), isHidden, isInCaption: (page, i) => !!captions.get(page)?.has(i) && !foundOn(page)?.hasDrawnMask, isPhoto, reset: resetPictures({ layout, print, offset: match.offset, found }) });
   // From here on their places are known like those of the others.
   layout.graphics.push(...inText);
-  const single = sorted.map((graphic) => byCaption(graphic, layout, (page) => placed.get(page) ?? []));
+  const filled = await fillPages(pdf, sorted, found, { layout, print, offset: match.offset, hasWords: (story) => !!stories.paragraphs.get(story)?.some((para) => lettersOf(textOf(para))) });
+  // What only print has is told by what the file has there.
+  for (const one of filled) if (!sorted.includes(one)) layout.graphics.splice(layout.graphics.findIndex(({ id }) => id === one.id), 1, one);
+  const single = filled.map((graphic) => byCaption(graphic, layout, (page) => placed.get(page) ?? []));
   for (const graphic of single) append(placed, graphic.page, { box: graphic.box, paragraphs: [pictureOf(graphic)] });
   const { paragraphs: ordered, unsure } = inOrder(flows, placed, layout, isVertical, print, stories.vertical);
   const pictures = new Map([...single, ...inText].map((one) => [one.id, one]));
@@ -334,10 +342,13 @@ export async function readIdml({ idml: data, pdf: source, files = [], onPage }: 
   bindRows(paragraphs, pictures, layout);
   bindSpots(paragraphs, pictures, layout);
   const numberOf = (page: number): number | null => print[page + match.offset]?.number ?? null;
+  markUnsurePages(paragraphs, layout);
   const typed = linkTypedNotes(paragraphs, stories.notes, { body: bodyLook(infosOf(paragraphs)).size, pageOf: (para, letter) => (pageAt(print, para, letter) ?? para.page + match.offset) - match.offset, nameOf: (page) => layout.pages[page]!.label, numberOf });
   leftOut.push(...typed.leftOut);
   const missingLetters = await dropMissingLetters(paragraphs, pdf, { print, offset: match.offset }, (page) => layout.pages[page]!.label);
   leftOut.push(...missingLetters.leftOut);
+  const blankLines = await dropBlankLines(paragraphs, pdf, { print, offset: match.offset }, (page) => layout.pages[page]!.label);
+  leftOut.push(...blankLines.leftOut);
   joinWithinBrackets(paragraphs);
   joinCutSentences(paragraphs, { print, layout, match, upright: stories.vertical });
   const parted = joinPartedSentences(paragraphs, { print, layout, match, upright: stories.vertical, body: bodyLook(infosOf(paragraphs)).size }, numberOf, stories.notes);
@@ -345,7 +356,7 @@ export async function readIdml({ idml: data, pdf: source, files = [], onPage }: 
   breakAtTabs(paragraphs, { print, layout, match, upright: stories.vertical });
   const lines = joinFullLines(paragraphs, typed.bodies, { print, layout, match, upright: stories.vertical, body: bodyLook(infosOf(paragraphs)).size }, numberOf);
   partSources(paragraphs, print, stories.vertical);
-  widenDashes(paragraphs, stories.notes, { print, match });
+  const unsureDashes = await widenDashes(paragraphs, stories.notes, { print, match }, pdf);
   // By their places, as pages of two files may have one number.
   const pagesNow = (): string[] => paragraphs.map(({ page }) => String(page));
   splitTitles(paragraphs, pagesNow());
@@ -366,7 +377,9 @@ export async function readIdml({ idml: data, pdf: source, files = [], onPage }: 
     if (within) (within.files ??= []).push(one);
     return !within;
   });
-  const { contents, joined, gaps, loose, contentsLevel, listed: onList, moved } = suggestTitles(infos, pagesNow(), paged, new Set(paragraphs.flatMap((para, at) => (para.isByline || para.isUnderTitle || signed.has(para) ? [at] : [])).concat(diagrams.flatMap(({ words, caption }) => [...words, ...caption]))), paragraphs.map(({ charStyle, isCaption }) => (isCaption ? undefined : charStyle)), paragraphs.map(({ page }) => folioOf(layout.pages[page]!)));
+  /** What signs a piece, or is on a picture. */
+  const noTitles = new Set(paragraphs.flatMap((para, at) => (para.isByline || para.isUnderTitle || signed.has(para) ? [at] : [])).concat(diagrams.flatMap(({ words, caption }) => [...words, ...caption])));
+  const { contents, joined, gaps, loose, listed: onList, moved } = suggestTitles(infos, pagesNow(), paged, noTitles, paragraphs.map(({ charStyle, isCaption }) => (isCaption ? undefined : charStyle)), paragraphs.map(({ page }) => folioOf(layout.pages[page]!)));
   const framed = isVertical ? [] : printedBoxes({ layout, print, offset: match.offset, size: body }, (page) => foundOn(page)?.rules ?? []);
   // A small title within a box is of that, not of the book.
   const boxed = boxedAmong(paragraphs, infos, (runs, isTitle) => boxesOf({ paragraphs, layout, print, grounds, framed, isVertical }, runs, isTitle).made, loose);
@@ -374,6 +387,8 @@ export async function readIdml({ idml: data, pdf: source, files = [], onPage }: 
   settleLooseTitles(infos, paragraphs, loose, boxed, onList);
   const unproven = joinBrokenTitles({ infos, paragraphs, print, joined, gaps, isVertical }, onList, loose);
   settleBanners(infos, paragraphs, { joined, gaps, listed: onList, tinted, body });
+  const mayDivide = settleDividers(infos, paragraphs, { contents, joined, no: new Set([...noTitles, ...paged.authors]), body });
+  const contentsLevel = onList.size ? (Math.max(...[...onList].map((at) => infos[at]!.headingLevel)) as Level) : null;
   // Only now, as the list of contents may well have the titles without their numbers.
   const numbered = writeNumbers(paragraphs, print, numberOf, unsureCells);
   const words = settleWordPictures({ paragraphs, notes: stories.notes, infos, contents, upright: stories.vertical, layout, print, match, body }, found, numberOf);
@@ -407,7 +422,7 @@ export async function readIdml({ idml: data, pdf: source, files = [], onPage }: 
     const style = styles.of(`ParagraphStyle/${name}`);
     return style.has("AppliedFont") ? `${style.get("AppliedFont")} ${style.get("FontStyle") ?? ""}`.trim() : "";
   } });
-  const possible = possibleTitles(infos, paragraphs, isOut, new Set([...plain, ...maybe]));
+  const possible = possibleTitles(infos, paragraphs, isOut, new Set([...plain, ...maybe, ...mayDivide]));
   writeCharges([...paragraphs.flatMap((para) => [para, ...(para.cells ?? [])]), ...[...stories.notes.values()].flat()]);
   const ruled = new Set(found.flatMap(({ rules }, i) => ((rules?.length ?? 0) >= RULES_LEAST ? [i + 1] : [])));
   const book = { ruled, paragraphs, notes: stories.notes, leftOut, layout, print, match, isVertical, upright: stories.vertical, diagrams, colours, grounds, tinted, banners, framed, cleared, running: runningLines(drawn), usual: usualOf(paragraphs, { print, layout, match, isVertical, framed }) };
@@ -415,7 +430,7 @@ export async function readIdml({ idml: data, pdf: source, files = [], onPage }: 
   // The name of the book in larger letters over its imprint is no title, and would else keep that from being told for one.
   for (const at of findImprint(paragraphs, (one) => infos[one]!.headingLevel > 0 || contents.has(one)).own ?? []) if (!onList.has(at)) infos[at]!.headingLevel = 0;
   for (const at of bookTitlesIn({ paragraphs, contents }, infos.map(({ headingLevel }) => headingLevel), named)) infos[at]!.headingLevel = 0;
-  const only = await strayPictures({ layout, print, offset: match.offset, paragraphs, found, split: byLook(pdf) });
+  const only = await strayPictures({ layout, print, offset: match.offset, paragraphs, found, split: byLook(pdf), draw: (number) => pdf.render(number, 1) });
   const matched = new Set(paged.titles.flatMap(({ own }) => own));
   // A title may stand on the page that faces the one named, if it is not of another entry. One within a chapter is of none.
   const small = new Set([...signedTitles, ...repeated.flatMap(({ own }) => own)]);
@@ -423,7 +438,12 @@ export async function readIdml({ idml: data, pdf: source, files = [], onPage }: 
   const imprintPages = [...new Set([...imprint].map((at) => paragraphs[at]!.page + match.offset))].flatMap((at) => print[at] ?? []);
   const imprintLines = (await Promise.all(imprintPages.map((page) => printedLines(pdf, page, usualSize(own.pages))))).flat();
   const differ = versionItems(versions, { missing, kept: [...unprinted].sort((a, b) => a - b).map((page) => layout.pages[page]!.label), lacked: versions.absent.map((page) => layout.pages[page]!.label) }, paragraphs.map(textOf), print, numberOf);
-  const report = [...filePairItems(files), ...differ, ...fileEndItems(paragraphs, infos.map(({ headingLevel }) => headingLevel), files, numberOf), ...oversetItems(overset, numberOf), ...parted, ...missingLetters.report, ...headItems(unsureHeads, numberOf), ...paraItem(moved.map((at) => paragraphs[at]!), [], numberOf, { level: "yellow", code: "contents-order", message: `印刷目次有 ${moved.length} 項的次序和正文不同，EPUB 照正文的次序，請核對` }), ...paraItem(unsureSections.map((at) => paragraphs[at]!), [], numberOf, { level: "yellow", code: "sections-unsure", message: `有 ${unsureSections.length} 行只有數字，像節號，但次序中斷或只有一個，請核對。樣式是標題的仍作標題，其餘作普通一行` }), ...paraItem([...signedTitles].map((at) => paragraphs[at]!), [], numberOf, { level: "yellow", code: "titles-signed", message: `有 ${signedTitles.size} 行在一頁之首，下一行是署名，已當作章內的標題，但不列入目錄，請核對` }), ...paraItem(repeated.flatMap(({ own }) => own.slice(0, EXAMPLES)).map((at) => paragraphs[at]!), [], numberOf, { level: "yellow", code: "titles-inferred", message: `有 ${repeated.length} 組共 ${repeated.reduce((sum, { own }) => sum + own.length, 0)} 行重複用同一種樣式，像小標題，已當作章內的標題，請核對；不是標題的，可以整組改為正文` }), ...typed.report, ...fontItems, ...colourItems, ...numbered, ...words.report, ...adornItems(adorning.map((at) => paragraphs[at]!), numberOf), ...lines, ...linkItems(paragraphs, stories.notes, contents, (para, letters) => print[nearestPage(print, letters, para.page + match.offset)]?.number ?? null), ...privateItems(paragraphs.filter((_, index) => !contents.has(index)), [...stories.notes.values()].flat(), stories.unknownSigns, numberOf), ...contentsItems([...paged.unsure].flatMap((at) => (contents.has(at) ? [] : [paragraphs[at]!.page])), numberOf), ...missedItems(paged.missed.filter(({ targets }) => !targets.some(isTitled)), numberOf), ...sideItems(unsure.filter((page) => paragraphs.some((para, index) => para.page === page && !contents.has(index))), numberOf), ...marginItems(book, contents, numberOf), ...readItems(stories.unread, paragraphs, stories.notes, contents, numberOf), ...unseenItems(paragraphs, [...stories.notes.values()].flat(), gone, print, match.offset, numberOf), ...unsureSignItems(unsureSigns, paragraphs, [...stories.notes.values()].flat(), numberOf), ...compareWithPrint({ ...book, noteTitles: typed.titles }, imprintLines).filter(({ code }) => !differ.length || code !== "pages-unsure")];
+  const titleOver = (para: StoryPara): string | null => {
+    const at = paragraphs.indexOf(para as BookPara);
+    const title = infos.slice(0, at + 1).filter(({ headingLevel }) => headingLevel > 0).at(-1);
+    return at < 0 || !title ? null : textOf(paragraphs[title.index]!).trim().replace(/[ \t\n]+/g, " ");
+  };
+  const report = [...filePairItems(files), ...differ, ...fileEndItems(paragraphs, infos.map(({ headingLevel }) => headingLevel), files, numberOf), ...oversetItems(overset, numberOf), ...parted, ...missingLetters.report, ...blankLines.report, ...dashItems(unsureDashes, stories.notes, titleOver), ...headItems(unsureHeads, numberOf), ...paraItem(moved.map((at) => paragraphs[at]!), [], numberOf, { level: "yellow", code: "contents-order", message: `印刷目次有 ${moved.length} 項的次序和正文不同，EPUB 照正文的次序，請核對` }), ...paraItem(unsureSections.map((at) => paragraphs[at]!), [], numberOf, { level: "yellow", code: "sections-unsure", message: `有 ${unsureSections.length} 行只有數字，像節號，但次序中斷或只有一個，請核對。樣式是標題的仍作標題，其餘作普通一行` }), ...paraItem([...signedTitles].map((at) => paragraphs[at]!), [], numberOf, { level: "yellow", code: "titles-signed", message: `有 ${signedTitles.size} 行在一頁之首，下一行是署名，已當作章內的標題，但不列入目錄，請核對` }), ...paraItem(repeated.flatMap(({ own }) => own.slice(0, EXAMPLES)).map((at) => paragraphs[at]!), [], numberOf, { level: "yellow", code: "titles-inferred", message: `有 ${repeated.length} 組共 ${repeated.reduce((sum, { own }) => sum + own.length, 0)} 行重複用同一種樣式，像小標題，已當作章內的標題，請核對；不是標題的，可以整組改為正文` }), ...typed.report, ...fontItems, ...colourItems, ...numbered, ...words.report, ...adornItems(adorning.map((at) => paragraphs[at]!), numberOf), ...lines, ...linkItems(paragraphs, stories.notes, contents, (para, letters) => numberOfPara(para, (page) => print[nearestPage(print, letters, page + match.offset)]?.number ?? null)), ...privateItems(paragraphs.filter((_, index) => !contents.has(index)), [...stories.notes.values()].flat(), stories.unknownSigns, numberOf), ...contentsItems([...paged.unsure].flatMap((at) => (contents.has(at) ? [] : [paragraphs[at]!.page])), numberOf), ...missedItems(paged.missed.filter(({ targets }) => !targets.some(isTitled)), numberOf), ...sideItems(unsure.filter((page) => paragraphs.some((para, index) => para.page === page && !contents.has(index))), numberOf), ...marginItems(book, contents, numberOf), ...readItems(stories.unread, paragraphs, stories.notes, contents, numberOf), ...unseenItems(paragraphs, [...stories.notes.values()].flat(), gone, print, match.offset, numberOf), ...unsureSignItems(unsureSigns, paragraphs, [...stories.notes.values()].flat(), numberOf), ...compareWithPrint({ ...book, noteTitles: typed.titles }, imprintLines).filter(({ code }) => !differ.length || code !== "pages-unsure")];
   return { data: idml, files, jacket: jacketTexts(jacket, layout, print.map(({ letters }) => letters)), ...book, typedNotes: typed.typedNotes, typedNumbers: typed.numbers, noteTitles: typed.titles, infos, contents, contentsLevel, listed: onList, named, joined, gaps, titleGroups: titleGroups(infos, paragraphs, joined, sections, signedTitles, repeated), sections, signedTitles, repeated, unproven, possible, parts: partsOf(infos, joined, sections), pictures, skipped, ...only, report };
 }
 
@@ -1284,7 +1304,27 @@ function linkItems(paragraphs: BookPara[], notes: Map<string, StoryPara[]>, cont
     }
   });
   if (!rows.length) return [];
-  return [{ level: "yellow", code: "links-on-words", message: `有 ${rows.length} 處文字帶有連結，印刷上看不到網址，EPUB 保留連結，請核對是否需要`, detail: rows.map(({ page, text }) => `PDF 第 ${page ?? "?"} 頁：${text}`).join("\n"), pages: pagesOf(rows.flatMap(({ page }) => page ?? [])) }];
+  return [{ level: "yellow", code: "links-on-words", message: `有 ${rows.length} 處文字帶有連結，印刷上看不到網址，EPUB 保留連結，請核對是否需要`, detail: rows.map(({ page, text }) => `${pageName(page)}：${text}`).join("\n"), pages: pagesOf(rows.flatMap(({ page }) => page ?? [])) }];
+}
+
+/** Marks those that were not found in print and whose story is on several pages, unless what is before and after them, or that end of the story, is on one page. */
+function markUnsurePages(paragraphs: BookPara[], { frames }: Layout): void {
+  const pages = new Map<string, Set<number>>();
+  for (const { story, page } of frames) pages.set(story, (pages.get(story) ?? new Set()).add(page));
+  const isFound = ({ place, cells }: BookPara): boolean => !!place || !!cells?.some(isFound);
+  const pageFrom = (at: number, by: 1 | -1): number | null => {
+    const { story } = paragraphs[at]!;
+    for (let i = at + by; paragraphs[i]?.story === story; i += by) if (isFound(paragraphs[i]!)) return paragraphs[i]!.page;
+    return null;
+  };
+  paragraphs.forEach((para, at) => {
+    const own = pages.get(para.story);
+    if (!own || own.size < 2 || para.isPicture || para.table !== null || isFound(para)) return;
+    const before = pageFrom(at, -1);
+    // A picture has no words to find it by, and is on the page of what is before it or the next.
+    if (before !== null && !lettersOf(textOf(para))) return;
+    if ((before ?? Math.min(...own)) !== (pageFrom(at, 1) ?? Math.max(...own))) para.isPageUnsure = true;
+  });
 }
 
 /** One row of the report on some paragraphs and notes, none where there are none; `more` is what each says after its words. */
@@ -1293,7 +1333,7 @@ function paraItem(own: BookPara[], inNotes: StoryPara[], numberOf: (page: number
   return [{
     ...item,
     detail: [...own.map((para) => `${excerptOn(numberOf(para.page), para)}${more(para)}`), ...inNotes.map((para) => `註釋：${textOf(para).trim().slice(0, 40)}${more(para)}`)].join("\n"),
-    pages: pagesOf(own.flatMap(({ page }) => numberOf(page) ?? [])),
+    pages: pagesOf(own.flatMap((para) => numberOfPara(para, numberOf) ?? [])),
   }];
 }
 

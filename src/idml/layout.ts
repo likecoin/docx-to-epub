@@ -128,6 +128,8 @@ export const areaOf = ({ x0, y0, x1, y1 }: Box): number => Math.max(0, x1 - x0) 
 export const turned = ({ x0, y0, x1, y1 }: Box): Box => ({ x0: y0, y0: x0, x1: y1, y1: x1 });
 /** What two boxes share, which is no box when they are apart. */
 export const clipped = (a: Box, b: Box): Box => ({ x0: Math.max(a.x0, b.x0), y0: Math.max(a.y0, b.y0), x1: Math.min(a.x1, b.x1), y1: Math.min(a.y1, b.y1) });
+/** How far two boxes are from each other, none where they touch. */
+export const gapOf = (a: Box, b: Box): number => Math.hypot(Math.max(0, a.x0 - b.x1, b.x0 - a.x1), Math.max(0, a.y0 - b.y1, b.y0 - a.y1));
 export const overlap = (a: Box, b: Box): number => areaOf(clipped(a, b));
 /** How alike two boxes are, from 0 to 1. */
 export const likeness = (a: Box, b: Box): number => overlap(a, b) / (areaOf(a) + areaOf(b) - overlap(a, b) || 1);

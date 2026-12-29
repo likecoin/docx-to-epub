@@ -620,8 +620,8 @@ describe("the pictures a model chose", () => {
       items: [{ page: 1, box: own as ItemSpec["box"], file: "own.jpg" }, { page: 1, box: [220, 310, 340, 330], story: "note" }], images: [own, free],
       reply: (page) => saying([{ parts: page.candidates.filter((one) => one.kind !== "text").map(({ id }) => id), kind, caption: [idOf(page, "右圖")] }]),
       change: (pdf) => {
-        // Its places are points, which the painting is not told of.
-        pdf.render = (number, scale) => paintedRender((x, y) => (x / scale < 200 ? photo : at)(x, y))(number, scale);
+        // Its places are points, which the painting is not told of. The caption is drawn there too.
+        pdf.render = (number, scale) => paintedRender((x, y) => (x / scale < 200 ? photo : y / scale > 312 && x % 4 < 2 ? () => [0, 0, 0] : at)(x, y))(number, scale);
         pdf.renderWithout = pdf.render;
       },
     });

@@ -12,7 +12,7 @@ import { ADDED_BREAK, SCENE_BREAK, isOrnament, isSceneBreak } from "../text/sepa
 import type { BlankLines, Chapter, FontClass, ImageRef, NavPlace, PanguOptions, ReportItem } from "../types.js";
 import { titleSizes, type TitleSizes } from "./sizes.js";
 import { unprovenItems } from "./broken-titles.js";
-import { NUMBER_REACH, SECOND_NAME, TITLE_CHARS, bodyLook, chainFrom, closedUp, isNextTitle, isNumber, gapAfter, joinedTitle, levelsOf, titleWords, type IdmlLabel, type Level } from "./headings.js";
+import { NUMBER_REACH, SECOND_NAME, TITLE_CHARS, bodyLook, chainFrom, closedUp, isNextTitle, isNumber, isSetWide, gapAfter, joinedTitle, levelsOf, titleWords, type IdmlLabel, type Level } from "./headings.js";
 import type { FlowCaptions, PictureLabels } from "./flow-captions.js";
 import { PARTED, PictureNames, finishPictures, keptCss, keptWithNext, notePictureCss, noteTitleCss, pairCaptions, smallPictures, widthsCss, wordName } from "./figures.js";
 import { findImprint, imprintTitle } from "./imprint.js";
@@ -31,6 +31,7 @@ import { groundItems } from "./grounds.js";
 import { pageGroundItems } from "./page-grounds.js";
 import { boxCss, boxesOf, isLongBox, type BookBoxes } from "./boxes.js";
 import { MarkedList, withMark, typed } from "./marks.js";
+import { galleriesIn, type Gallery } from "./galleries.js";
 import { placeOf, type Plate } from "./plates.js";
 import { notesOfTables } from "./tables.js";
 import type { Opener } from "./openers.js";
@@ -40,7 +41,7 @@ import { lettersOf, pageAt } from "./print.js";
 import type { BookPara, IdmlBook } from "./read.js";
 import { withLabel } from "./rows.js";
 import { fontOfAll, KEPT, SPACE, setInBox, isSource, settingsOf, usualCss, type Setting } from "./setting.js";
-import { excerpt, excerptOn, notesOf, replaced, runsOf, textOf, unbroken } from "./stories.js";
+import { excerpt, excerptOn, notesOf, numberOfPara, pageName, replaced, runsOf, textOf, unbroken } from "./stories.js";
 import { OFTEN, lookPages } from "./candidates.js";
 import { setTitlePages } from "./title-page.js";
 import type { Inline, LeftOut, StoryPara } from "./types.js";
@@ -155,6 +156,11 @@ class Builder {
   private readonly designs: ReadonlyMap<BookPara, Opener>;
   /** Those that are in the book by now. */
   private readonly placed = new Set<Opener>();
+  /** The pages of print that are of pictures between two pieces, and the pages of the book that these are on. */
+  private galleries: ReadonlyMap<number, Gallery> = new Map();
+  /** What the titles that start a page are called in the contents. */
+  private readonly titles = new Map<number, string>();
+  private readonly galleryPages = new Map<Page, Gallery>();
   /** What the pictures of whole pages have to read, by their files. */
   private readonly pageNames = new Map<string, string>();
   private readonly heads: Set<BookPara>;
@@ -260,6 +266,12 @@ class Builder {
     this.numberNotes(bound.length ? [...order, ...bound.map((index) => [index])].sort((a, b) => a[0]! - b[0]!) : order);
     const imprint = this.imprint();
     const ends = endPages(paragraphs, this.book.usual.size, { isOpener: (index) => this.openers.has(index), isTitle: (index) => this.levels[index]! > 0, isOther: (index) => imprint.has(index) || contents.has(index) });
+    const seconds = new Set(order.flatMap(([, ...rest]) => rest));
+    this.galleries = galleriesIn(paragraphs, {
+      levels: this.levels, openers: this.openers, plates, captions: this.captions,
+      hasPicture: ({ inlines }) => inlines.some((one) => one.kind === "graphic" && this.images.has(one.id)),
+      isOfTitle: (page) => designs.some(({ pages }) => pages.includes(page)), isOther: (index) => imprint.has(index) || contents.has(index) || seconds.has(index),
+    });
     this.notesToEnd(order, imprint, ends);
     let imprintFrom = this.imprintToEnd(order, imprint);
     const isTitle = ([index]: number[]): boolean => this.levels[index!]! > 0 && titleOf(paragraphs[index!]!) !== "";
@@ -348,6 +360,7 @@ class Builder {
         }
         if (isFront && !isImprint && page !== lastPage) this.endPage();
         if (ends.delete(page)) this.endPage();
+        this.openGallery(page);
         if (page === on && from === null) {
           this.closeOpen();
           from = this.cur?.parts.length ?? 0;
@@ -373,6 +386,7 @@ class Builder {
       if (this.box !== (this.boxed.get(para) ?? null)) this.closeBox();
       const from = plate(at, para.page);
       if (!imprint.has(index!) && ends.delete(para.page)) this.endPage();
+      if (para.isPicture) this.openGallery(para.page);
       const level = this.levels[index!]!;
       if (imprint.has(index!) !== isImprint) {
         isImprint = !isImprint;
@@ -438,17 +452,17 @@ class Builder {
         level: "yellow", code: "picture-between-text", message: `有 ${alone.length} 處文字段落之間有圖，沒有放入 EPUB，請按頁碼核對；如需要，請自行補圖`,
         detail: pages.map((page) => {
           const count = alone.filter((one) => one.page === page).length;
-          return `PDF 第 ${page} 頁${count > 1 ? `：${count} 處` : ""}`;
+          return `${pageName(page)}${count > 1 ? `：${count} 處` : ""}`;
         }).join("\n"),
-        pages,
+        pages: pages.filter(Boolean),
       });
     }
     const among = this.signs.filter(({ text }) => text);
     if (among.length) {
       this.report.push({
         level: "yellow", code: "picture-in-text", message: `有 ${among.length} 處文字中間有小圖，可能代替一個字或符號，EPUB 沒有這些小圖，請核對`,
-        detail: among.map(({ page, text, isTitle }) => `PDF 第 ${page} 頁${isTitle ? "標題" : ""}${text}`).join("\n"),
-        pages: [...new Set(among.map(({ page }) => page))],
+        detail: among.map(({ page, text, isTitle }) => `${pageName(page)}${isTitle ? "標題" : ""}${text}`).join("\n"),
+        pages: [...new Set(among.map(({ page }) => page))].filter(Boolean),
       });
     }
     this.tellSigns(this.wordSigns, "word-pictures", `有 ${this.wordSigns.length} 處文字中間的小圖代替了字或符號，已由 PDF 擷取放回原位，不能搜尋或朗讀；如知道是甚麼字，請自行改成文字`);
@@ -474,7 +488,16 @@ class Builder {
     const names = new PictureNames(fixText(this.bookTitle).text, this.opts.language, this.pageNames);
     for (const page of this.pages) {
       if (page.nav && page.title && page.level <= this.navLevel) names.under(fixText(page.title).text);
-      finishPictures(page, small, names);
+      const gallery = this.galleryPages.get(page);
+      if (!gallery) {
+        finishPictures(page, small, names);
+        continue;
+      }
+      // These are counted by themselves, and what comes after goes on from before them.
+      const { part } = gallery;
+      const own = new PictureNames(fixText((part !== null && this.titles.get(part)) || this.bookTitle).text, this.opts.language, this.pageNames);
+      finishPictures(page, small, own);
+      for (const href of own.unnamed) names.unnamed.add(href);
     }
     this.labelPictures();
     this.tellUnnamed(names.unnamed, plates);
@@ -509,7 +532,7 @@ class Builder {
   }
 
   private tellSigns(own: { page: number; text: string }[], code: string, message: string): void {
-    if (own.length) this.report.push({ level: "yellow", code, message, detail: own.map(({ page, text }) => `PDF 第 ${page} 頁${text}`).join("\n"), pages: pagesOf(own.map(({ page }) => page)) });
+    if (own.length) this.report.push({ level: "yellow", code, message, detail: own.map(({ page, text }) => `${pageName(page)}${text}`).join("\n"), pages: pagesOf(own.map(({ page }) => page)).filter(Boolean) });
   }
 
   private begins(index: number): void {
@@ -580,7 +603,7 @@ class Builder {
   }
 
   private printedPages(paragraphs: BookPara[]): number[] {
-    return this.numbersOf(paragraphs.map(({ page }) => page));
+    return this.numbersOf(paragraphs.flatMap((para) => numberOfPara(para, (page) => page) ?? []));
   }
 
   private leave(reason: LeftOut["reason"], para: BookPara): void {
@@ -588,7 +611,7 @@ class Builder {
     for (const one of [para, ...notes]) {
       // An arrow that is drawn is no text of the file.
       const text = textOf({ inlines: typed(one.inlines).filter((run) => run.kind !== "text" || !run.isArrow) }).trim();
-      if (text) this.leftOut.push({ reason, text, page: this.book.layout.pages[para.page]!.label });
+      if (text) this.leftOut.push({ reason, text, page: numberOfPara(para, (page) => this.book.layout.pages[page]!.label) });
     }
   }
 
@@ -611,7 +634,7 @@ class Builder {
     const isLoose = ([index]: number[]): boolean => !!paragraphs[index!]!.isLooseNote && !this.levels[index!];
     for (const own of order.filter(isLoose)) {
       const from = order.indexOf(own);
-      const next = order.findIndex(([index], at) => at > from && (imprint.has(index!) || this.openers.has(index!) || ends.has(paragraphs[index!]!.page)));
+      const next = order.findIndex(([index], at) => at > from && (imprint.has(index!) || this.openers.has(index!) || ends.has(paragraphs[index!]!.page) || (paragraphs[index!]!.isPicture && this.galleries.has(paragraphs[index!]!.page))));
       // What stands above the title on the page it opens is of its chapter.
       const at = (one: number): BookPara => paragraphs[order[one]![0]!]!;
       let to = next;
@@ -773,6 +796,7 @@ class Builder {
       const eyebrow = this.eyebrow(paragraphs[0]!);
       this.endPage();
       this.cur = this.newPage(title, level as Chapter["level"], true);
+      this.titles.set(at[0]!, title);
       this.cur.parts.push(...eyebrow);
     } else {
       this.anchors += 1;
@@ -793,7 +817,9 @@ class Builder {
     const colours = paragraphs.map((para) => this.colourClass(para));
     const isOne = colours.every((name) => name === colours[0]);
     const inner = paragraphs.map((para, i) => {
-      const html = inlinesHtml(para.inlines.map((one) => (one.kind === "text" ? { ...one, text: closedUp(one.text) } : one)), this.context(true));
+      // One that is not seen is only searched and read out.
+      const isWide = isSeen && isSetWide(textOf(para));
+      const html = inlinesHtml(para.inlines.map((one) => (one.kind === "text" ? { ...one, text: isWide ? one.text.replace(/\s+/g, "") : closedUp(one.text) } : one)), this.context(true));
       return isOne || !colours[i] ? html : `<span class="${colours[i]}">${html}</span>`;
     }).reduce((title, part, i) => title + (gaps[i] ? `<span class="${AUTO}">${gaps[i]}</span>` : gaps[i] ?? (wholeLines(paragraphs[i - 1]!) ? "<br/>" : gapAfter(titleOf(paragraphs[i - 1]!), titleOf(paragraphs[i]!)))) + part);
     const classes = [align, isOne && colours[0], isSeen ? "displaynone" : this.titleSizes.classOf(at[0]!)].filter(Boolean).join(" ");
@@ -847,7 +873,8 @@ class Builder {
   /** The number of the PDF's page on which a letter of a paragraph is, which may go on over the page. */
   private numberAt(para: BookPara, letter: number): number {
     const { print, match } = this.book;
-    return print[pageAt(print, para, letter) ?? para.page + match.offset]?.number ?? 0;
+    const at = pageAt(print, para, letter) ?? numberOfPara(para, (page) => page + match.offset);
+    return (at !== null && print[at]?.number) || 0;
   }
 
   /** Whether a shape drawn by a paragraph may stand for a sign: not a speck, nor a drawing far larger than its letters on a page whose picture is in the book. */
@@ -1161,6 +1188,14 @@ class Builder {
 
   private newPage(title: string, level: Chapter["level"], nav: boolean): Page {
     return { title, untitled: !nav, level, nav, isFrontMatter: !nav && !this.pages.some((page) => page.nav && !page.hidden), parts: [], subnav: [], hidden: false, pageClass: "main" };
+  }
+
+  /** Starts a page of the book for the pictures between two pieces. */
+  private openGallery(page: number): void {
+    const gallery = this.galleries.get(page);
+    if (!gallery || (this.cur && this.galleryPages.get(this.cur) === gallery)) return;
+    this.endPage();
+    this.galleryPages.set(this.page(), gallery);
   }
 
   private endPage(): void {

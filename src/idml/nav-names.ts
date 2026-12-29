@@ -1,5 +1,5 @@
 import type { ReportItem } from "../types.js";
-import { CONTENTS, DASH, NAMES, PAGE_NUMBER, SPREAD, closedUp, isLatinGap, isMatter, isNamedBeside, nameAfterNumber, numberApart, withoutMarks, withSecondLine, signedEntry } from "./headings.js";
+import { CONTENTS, DASH, NAMES, PAGE_NUMBER, SPREAD, closedUp, isLatinGap, isMatter, isNamedBeside, nameAfterNumber, numberApart, notWide, withoutMarks, withSecondLine, signedEntry } from "./headings.js";
 import { plainDigits } from "../text/letters.js";
 import { append } from "./lists.js";
 import { indexAfter } from "../text/letters.js";
@@ -66,13 +66,25 @@ function isOf(entry: string, title: string): boolean {
   return listed.length > 1 && own.startsWith(listed) && /^[\s／/・·◎|｜:：—－\-（(]/.test(after(said, listed.length));
 }
 
+/** An entry without those of its spaces, as where a long one goes on on another line, that the title has not between the same letters. */
+function spacedAs(entry: string, title: string): string {
+  const [name, own] = [entry, title].map((text) => nameAfterNumber(text) || text) as [string, string];
+  const [listed, said] = [lettersOf(name), lettersOf(own)];
+  const before = lettersOf(entry).length - listed.length;
+  return entry.replace(/\s+/g, (gap, at: number) => {
+    const count = lettersOf(entry.slice(0, at)).length - before;
+    const isWithin = count > 0 && count < Math.min(listed.length, said.length) && listed.slice(0, count + 1) === said.slice(0, count + 1);
+    return isWithin && !/\s/.test(own.slice(indexAfter(own, count), indexAfter(own, count + 1))) ? "" : gap;
+  });
+}
+
 /** A dash between what a preface is called and its own name. */
 const AFTER_PREFACE = /^([推薦荐代自總总]{0,3}序[一二三四五六七八九十]?|前言|[後后][記记])\s*[－–-]\s*(?=\S)/;
 /** Without more than one space in a row, a wide one but between words in Latin letters, as print has several to part its columns. */
 export const oneGap = (title: string): string => title.replace(/[^\S\n]{2,}|\t|\s*\n\s*/g, (_, at: number) => (isLatinGap(title.slice(0, at), title.slice(at).trimStart()) ? " " : "\u3000"));
 /** An entry as the contents of an EPUB has it, each gap in it one wide space. */
 export function navName(text: string): string {
-  const own = oneGap(withoutSigns(withoutMarks(text)).trim().replace(SPREAD, "$1$2").replace(/\s*[︱︳]\s*/g, DASH)).replace(/^[－–—-]\s*/, "").replace(AFTER_PREFACE, "$1\u3000").replace(/\s+[－–-](?=\S)/g, "\u3000");
+  const own = oneGap(notWide(withoutSigns(withoutMarks(text)).trim()).replace(SPREAD, "$1$2").replace(/\s*[︱︳]\s*/g, DASH)).replace(/^[－–—-]\s*/, "").replace(AFTER_PREFACE, "$1\u3000").replace(/\s+[－–-](?=\S)/g, "\u3000");
   const name = nameAfterNumber(own);
   const numbered = name && !/^[／/]/.test(name) && own.endsWith(name) ? own.slice(0, -name.length).replace(/\s+$/, "\u3000") + name : own;
   return numberApart(closedUp(numbered.replace(/(?<=[\p{Script=Han}》」）】]) (?=\p{Script=Han})/gu, "\u3000")).replace(/(?<=[：，、；！？])\u3000/g, "").replace(/\s+(?=[／/]\S)/g, ""));
@@ -209,7 +221,7 @@ export function navNames(book: IdmlBook, titles: { own: number[]; text: string }
     const isOnly = own.length === 1 && taken.get(title)!.length === 1;
     const writer = isOnly && lettersOf(entry.name) === lettersOf(title.text) ? writerOf(entry) : undefined;
     if (writer !== undefined) names.set(title.own[0]!, navName(title.text) + afterGap(writer));
-    else if (isOnly && unspacedOf(entry.name) !== unspacedOf(title.text)) names.set(title.own[0]!, `${navName(entry.name)}${afterGap(restOf(entry, title))}`);
+    else if (isOnly && unspacedOf(entry.name) !== unspacedOf(title.text)) names.set(title.own[0]!, `${navName(spacedAs(entry.name, title.own.map((at) => infos[at]!.text).join("\n")))}${afterGap(restOf(entry, title))}`);
     return false;
   });
   /** The title of an entry whose words are in another order, or written another way. */

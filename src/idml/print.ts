@@ -3,7 +3,7 @@ import { HAS_LETTERS, lettersOf } from "../text/letters.js";
 import type { ReportItem } from "../types.js";
 import { imprintOf, imprintRows } from "./imprint.js";
 import type { IdmlBook } from "./read.js";
-import { textOf } from "./stories.js";
+import { pageName, textOf } from "./stories.js";
 import type { Box, LayoutPage, StoryPara } from "./types.js";
 import { lettersAndUnnamed, namedBy, UNNAMED } from "./unnamed.js";
 
@@ -77,8 +77,6 @@ export interface PrintedDash {
   length: number | null;
   /** How high the letters of its run are, in points. */
   height: number;
-  /** Whether there is room left beside it in its run. */
-  hasGap: boolean;
 }
 
 const DASHES = /[─—―︱]+/g;
@@ -92,8 +90,6 @@ function dashesOf(item: PdfText): PrintedDash[] {
     at: lettersOf(str.slice(0, index)).length,
     height,
     length: str.length === 1 ? Math.hypot(...lengthOf(item)) / height : null,
-    // Letters set apart have room between them all, which pdf.js gives as spaces.
-    hasGap: !/[^\s─—―︱]\s+[^\s─—―︱]/.test(str) && (/\S\s$/.test(str.slice(0, index)) || /^\s\S/.test(str.slice(index + 1))),
   }));
 }
 
@@ -136,16 +132,28 @@ export function runOf(item: PdfText, x: number, y: number): Run {
   return isDown ? { ...own, x: x + (c / 2) * MIDDLE } : { ...own, y: y - (d / 2) * MIDDLE };
 }
 
+/** Figures no further apart than this share of their height are of one number. */
+const TOUCHING = 0.5;
+
 /** The lines that runs of text make. What runs down a page and what runs across it are of two texts, as a title over lines set down. */
 function linesOf(runs: Run[]): string[] {
   const down = runs.filter(({ isDown }) => isDown);
-  // A letter that stands upright within a line set down is of it, as a number in a ring.
-  const turned = runs.map((run) => {
-    const own = { ...run, x: run.x + run.length / 2, y: run.y - run.height / 2, length: run.height, isDown: true };
-    const isWithin = (one: Run): boolean => Math.abs(one.x - own.x) < own.height / 2 && Math.max(own.y - one.y - one.length, one.y - own.y - own.length) < own.height;
-    return !run.isDown && [...run.text.trim()].length === 1 && down.some(isWithin) ? own : run;
-  });
-  return [true, false].flatMap((isDown) => linesOfWay(turned.filter((run) => run.isDown === isDown), isDown));
+  let across = runs.filter(({ isDown }) => !isDown);
+  const set = new Set(down);
+  // A letter that stands upright within a line set down is of it, as a number in a ring, and so is each figure after one, as in a year.
+  // `down` grows as they are found, so that each finds the next.
+  for (const one of down) {
+    across = across.filter((run) => {
+      const own = { ...run, x: run.x + run.length / 2, y: run.y - run.height / 2, length: run.height, isDown: true };
+      const isWithin = Math.abs(one.x - own.x) < own.height / 2 && Math.max(own.y - one.y - one.length, one.y - own.y - own.length) < own.height;
+      const text = run.text.trim();
+      if ([...text].length !== 1 || !isWithin || (!set.has(one) && !/\p{N}/u.test(text))) return true;
+      // By the middle of the line, so that figures beside one another do not lead away from it.
+      down.push({ ...own, x: one.x });
+      return false;
+    });
+  }
+  return [...linesOfWay(down, true), ...linesOfWay(across, false)];
 }
 
 /** Those of runs that go one way, from the top, or from the right where they run down. */
@@ -165,7 +173,9 @@ function linesOfWay(runs: Run[], down: boolean): string[] {
       const gap = last ? (along(run) - along(last) - last.length) / run.height : Infinity;
       const text = run.text.replaceAll("\t", " ");
       // A gap that may be between two columns is kept as a tab.
-      if (gap <= ASIDE) out.push(`${out.pop()!}${gap > GUTTER ? "\t" : " "}${text}`);
+      // The figures of one number are set down the page one by one.
+      const isOne = down && gap < TOUCHING && /\p{N}$/u.test(last!.text) && /^\p{N}/u.test(text);
+      if (gap <= ASIDE) out.push(`${out.pop()!}${gap > GUTTER ? "\t" : isOne ? "" : " "}${text}`);
       else out.push(text);
       last = run;
     }
@@ -196,11 +206,13 @@ export async function printedLines(source: PdfSource, { number, view, left, top 
   const isAgain = drawnAgain();
   return linesOf(items.flatMap((item) => {
     if (isAgain(item)) return [];
-    if (!HAS_LETTERS.test(item.str) && !item.str.includes(UNNAMED)) return [];
     const x = item.transform[4]! - view[0]! - left;
     const y = view[3]! - item.transform[5]! - top;
+    const run = runOf(item, x, y);
+    // The dashes of a number that is set down the page hold its figures together.
+    if (!HAS_LETTERS.test(item.str) && !item.str.includes(UNNAMED) && !(run.isDown && item.str.trim())) return [];
     const isOut = x < -MARGIN || x > size.width + MARGIN || y < -MARGIN || y > size.height + MARGIN;
-    return isOut ? [] : [runOf(item, x, y)];
+    return isOut ? [] : [run];
   }));
 }
 
@@ -518,8 +530,8 @@ export function compareWithPrint({ paragraphs, notes, leftOut, layout, print, ma
     for (const gap of gaps.filter(Boolean)) {
       missing += gap.length;
       if (imprint.has(para.page + match.offset)) continue;
-      unprovedPages.add(printedOf(para.page));
-      unproved.push(`${pageOf(para.page)}${excerpt(gap)}`);
+      if (!para.isPageUnsure) unprovedPages.add(printedOf(para.page));
+      unproved.push(`${para.isPageUnsure ? pageName(null) : pageOf(para.page)}${excerpt(gap)}`);
     }
   }
   for (const letters of bodies) for (const gap of uncovered(letters, all)) unproved.push(`註釋${excerpt(gap)}`);

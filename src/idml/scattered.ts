@@ -40,8 +40,8 @@ export function onSpread(book: Pick<IdmlBook, "layout" | "print" | "match">, one
   });
 }
 
-/** Looks for what of the pictures with names on them, or over two pages, did not go in as it should: `inBook` being the pictures of the book and `taken` the paragraphs that are seen in one or are of something else. On the pages of `settled` it is known that no picture is missing. */
-export function scatteredItems(book: Pick<IdmlBook, "paragraphs" | "layout" | "print" | "match">, graphics: Graphic[], inBook: Mark[], taken: ReadonlySet<number>, isAskable: boolean, settled: ReadonlySet<number> = new Set()): { report: ReportItem[]; labels: number[] } {
+/** Looks for what of the pictures with names on them, or over two pages, did not go in as it should: `inBook` being the pictures of the book and `taken` the paragraphs that are seen in one or are of something else. On the pages of `settled` it is known that no picture is missing, and on those of `alone` that nothing is beside the one that is in. */
+export function scatteredItems(book: Pick<IdmlBook, "paragraphs" | "layout" | "print" | "match">, graphics: Graphic[], inBook: Mark[], taken: ReadonlySet<number>, isAskable: boolean, settled: ReadonlySet<number> = new Set(), alone: ReadonlySet<number> = new Set()): { report: ReportItem[]; labels: number[] } {
   const { layout, print, match, paragraphs } = book;
   const numberOf = (page: number): number | undefined => print[page + match.offset]?.number;
   const halves = graphics.flatMap((graphic) => graphic.pages.filter((page) => !graphic.bled?.includes(page) && numberOf(page) !== undefined).map((page): Half => ({ graphic, page, box: partOn(layout, graphic, page) })));
@@ -88,6 +88,7 @@ export function scatteredItems(book: Pick<IdmlBook, "paragraphs" | "layout" | "p
       const [first, second] = [shownOf(one), shownOf(other)];
       if (Math.max(first, second) < 0.5 || Math.min(first, second) > ABSENT) continue;
       const [there, missing] = (first > second ? [one, other] : [other, one]).map(({ page }) => numberOf(page)!);
+      if (alone.has(missing!)) continue;
       found.set(`${there}|${missing}`, { there: there!, missing: missing! });
     }
     const all = [...found.values()].sort((a, b) => a.missing - b.missing);

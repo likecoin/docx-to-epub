@@ -2,7 +2,7 @@ import type { ReportItem } from "../types.js";
 import { PROSE, TITLE_CHARS, chainFrom, isLatinGap, isMatter, isNextTitle, isNumber, joinedTitle, nameAfterNumber, type Level, type Titles } from "./headings.js";
 import { lettersOf, reachIn } from "./print.js";
 import type { IdmlBook } from "./read.js";
-import { textOf } from "./stories.js";
+import { numberOfPara, textOf } from "./stories.js";
 import { told } from "./structure.js";
 
 /** The lines of one title are no further apart than this, in their size. */
@@ -187,7 +187,7 @@ export function joinBrokenTitles(book: Book, listed: ReadonlySet<number>, loose:
 export function unprovenItems({ infos, paragraphs, print, match, gaps, joined, unproven }: Pick<IdmlBook, "infos" | "paragraphs" | "print" | "match" | "gaps" | "joined" | "unproven">, titles: number[][]): ReportItem[] {
   const own = titles.filter((title) => title.some((at) => unproven?.has(at) && title.includes(joined.get(at)!)));
   return told("titles-joined", `有 ${own.length} 個標題印成兩行，樣式相同，已合成一個標題。如果是兩個標題，請回到標題的步驟分開`, own.map((title) => ({
-    number: print[paragraphs[title[0]!]!.place?.page ?? paragraphs[title[0]!]!.page + match.offset]?.number ?? null,
+    number: print[paragraphs[title[0]!]!.place?.page ?? -1]?.number ?? numberOfPara(paragraphs[title[0]!]!, (page) => print[page + match.offset]?.number ?? null),
     said: `「${joinedTitle(title.map((at) => ({ text: infos[at]!.text, gap: gaps.get(at) })))}」`,
   })));
 }

@@ -19,7 +19,7 @@ const IN = 4;
 const SAME = 6;
 const NEARLY_ALL = 0.9;
 /** No channel of paper is under this, and dark letters are read on nothing darker than that. */
-const PAPER = 250;
+export const PAPER = 250;
 const LIGHT = 150;
 /** Half a pixel to the point tells a ground. */
 const SCALE = 0.5;
@@ -51,7 +51,7 @@ const PLACES = 20;
 const MOST = 0.8;
 
 /** Whether some boxes are along the edges of a page, as a ground is, while tables and pictures may be as large in all and leave them bare. */
-function isAlongEdges(boxes: Box[], { x0, y0, x1, y1 }: Box): boolean {
+export function isAlongEdges(boxes: Box[], { x0, y0, x1, y1 }: Box): boolean {
   const steps = Array.from({ length: PLACES }, (_, i) => (i + 0.5) / PLACES);
   const [across, down] = [steps.map((step) => x0 + step * (x1 - x0)), steps.map((step) => y0 + step * (y1 - y0))];
   const places = [...across.flatMap((x) => [[x, y0 + IN], [x, y1 - IN]]), ...down.flatMap((y) => [[x0 + IN, y], [x1 - IN, y]])];

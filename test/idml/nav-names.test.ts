@@ -61,6 +61,10 @@ describe("the names in the contents of an EPUB", () => {
     expect(named(["渡口要等一百年：", "岸上的人", "「石塔」", "林溪", "周岸", "3", "9"], [["渡口要等一百年：岸上的人｜林溪", "3"], ["「石塔」｜周岸", "9"]]).titles).toEqual(["渡口要等一百年：岸上的人　林溪", "「石塔」　周岸"]);
     expect(named(["春之部 渡口 3"], [["春之部", "2"], ["渡口", "3"]])).toEqual({ titles: ["春之部", "渡口"], told: {} });
   });
+  it("have no space where the list goes on on another line and the title has none", () => {
+    expect(named(["1 晨霧籠罩的山谷和\u30003\n渡口的石塔", "2 牧人的 「燈」 9"], [["晨霧籠罩的山谷和渡口的石塔", "3"], ["牧人的「燈」", "9"]]).titles).toEqual(["1　晨霧籠罩的山谷和渡口的石塔", "2　牧人的「燈」"]);
+    expect(named(["1 穿越山谷\u30003\n走進石塔"], [["穿越山谷　走進石塔", "3"]]).titles).toEqual(["1　穿越山谷　走進石塔"]);
+  });
   it("tell of what the book calls otherwise or does not have", () => {
     const { titles, told } = named(["渡口上的燈 3", "石塔 9"], [["岸邊的人", "3"]]);
     expect(titles).toEqual(["岸邊的人"]);
@@ -104,6 +108,8 @@ describe("the names in the contents of an EPUB", () => {
     expect(navName("第一章： 渡口\n石塔")).toBe("第一章：渡口　石塔");
     expect(navName("附錄一 －渡口")).toBe("附錄一　渡口");
     expect(navName("－渡口之燈")).toBe("渡口之燈");
+    expect(["山 谷 篇", "一\u3000渡\u3000兩\u3000橋\u3000篇", "後 記"].map(navName)).toEqual(["山谷篇", "一渡兩橋篇", "後記"]);
+    expect(["渡口點燈 石塔夜", "山 谷篇", "山 谷 A 篇"].map((name) => navName(name).replace(/\S/gu, ""))).not.toContain("");
     expect(navName("序 章：渡口︱石塔")).toBe("序章：渡口——石塔");
     expect(oneGap("推薦序     ◎林溪")).toBe("推薦序　◎林溪");
     expect(oneGap("School Island")).toBe("School Island");

@@ -1,4 +1,4 @@
-import type { PdfPictures } from "../tables/pdf.js";
+import type { PdfPictures, Raster } from "../tables/pdf.js";
 import type { ReportItem } from "../types.js";
 import { areaOf, around, boxOn, clipped, fromPdf, likeness, overlap, shifted, type Layout } from "./layout.js";
 import type { Drawn } from "./lettering.js";
@@ -7,6 +7,7 @@ import { lettersOf, usualSize, type Place, type PrintedPage } from "./print.js";
 import { notesOf, textOf, type Stories } from "./stories.js";
 import type { Box, Graphic, StoryPara } from "./types.js";
 import { REPEATED, sizeOf, sortLeftovers, unfoundPages, type Leftovers, type Mark, type Split } from "./untold.js";
+import { isBare } from "./whole-pages.js";
 
 type Reason = "not-in-pdf" | "spread" | "full-page" | "text-over" | "composite" | "decoration" | "tiny";
 
@@ -202,6 +203,8 @@ const DRAWINGS = 10;
 /** What shows of the next page's picture where the two meet is narrower than this, in points. */
 const STRIP = 24;
 
+/** What shows on a page by less than this, in points, is of its edge. */
+const RIM = 2;
 /** The kind of what is too small for its size alone to tell of it. */
 export const SLIGHT = "細小圖形";
 
@@ -222,7 +225,7 @@ export interface Stray {
 }
 
 /** Finds what only the PDF has, so that nothing it shows is left out untold. */
-export async function strayPictures({ layout, print, offset, paragraphs, found, split }: { split: Split; layout: Layout; print: PrintedPage[]; offset: number; found: PdfPictures[]; paragraphs: { page: number; story: string; place: unknown; inlines: StoryPara["inlines"] }[] }): Promise<Stray> {
+export async function strayPictures({ layout, print, offset, paragraphs, found, split, draw }: { split: Split; /** Draws a page of the PDF at a pixel to the point. */ draw: (number: number) => Promise<Raster>; layout: Layout; print: PrintedPage[]; offset: number; found: PdfPictures[]; paragraphs: { page: number; story: string; place: unknown; inlines: StoryPara["inlines"] }[] }): Promise<Stray> {
   if (!found.length) return { stray: [], lettering: [], ornaments: [] };
   // Words turned into outlines are drawings too.
   const outlined = new Set(paragraphs.filter((para) => !para.place && lettersOf(textOf(para))).map(({ page }) => page + offset));
@@ -235,8 +238,9 @@ export async function strayPictures({ layout, print, offset, paragraphs, found, 
   const alone = new Map<string, Mark[]>();
   for (let number = 1; number <= found.length; number += 1) {
     const { images, drawings, parts, rules } = found[number - 1]!;
-    print.forEach((printed, at) => {
-      if (printed.number !== number) return;
+    for (const [at, printed] of print.entries()) {
+      // A page that print lacks leaves a gap.
+      if (printed?.number !== number) continue;
       // One only the PDF has, such as a cover, is as large as the rest.
       const page = layout.pages[at - offset] ?? usualSize(layout.pages);
       const onPage = ([x0, y0, x1, y1]: number[]): Box => {
@@ -249,7 +253,16 @@ export async function strayPictures({ layout, print, offset, paragraphs, found, 
       });
       const isStray = (box: Box): boolean => areaOf(box) > 0 && !known.some((one) => overlap(one.box, box) > 0.5 * areaOf(box));
       const whole = page.width * page.height;
-      const unknown = shownBoxes(images.map(onPage), known).filter(isStray);
+      // One that goes over the edge may be cut so that it shows beyond that alone, as the picture of the page beside does.
+      const seen: Box[] = [];
+      let raster: Raster | undefined;
+      for (const box of images.map(onPage)) {
+        const isAtEdge = box.x0 <= 0 || box.y0 <= 0 || box.x1 >= page.width || box.y1 >= page.height;
+        // The edge itself may be drawn over by a hair.
+        const within = { x0: Math.max(RIM, box.x0), y0: Math.max(RIM, box.y0), x1: Math.min(page.width - RIM, box.x1), y1: Math.min(page.height - RIM, box.y1) };
+        if (!isAtEdge || !isStray(box) || (areaOf(within) > 0 && !isBare((raster ??= await draw(number)), shifted(within, printed.left, printed.top)))) seen.push(box);
+      }
+      const unknown = shownBoxes(seen, known).filter(isStray);
       const stray = unknown.filter((box) => areaOf(box) > NOTICED * whole && Math.min(box.x1 - box.x0, box.y1 - box.y0) > STRIP);
       for (const box of stray) {
         if (areaOf(box) < SMALL * whole) append(small, sizeOf(box), { number, box: shifted(box, printed.left, printed.top) });
@@ -275,7 +288,7 @@ export async function strayPictures({ layout, print, offset, paragraphs, found, 
         // Words the InDesign file has are in the book, however they are printed.
         said: layout.frames.filter(({ story, page: on }) => on === at - offset && isUnfound(story, on)).map(({ box }) => box),
       });
-    });
+    }
   }
   const tellAs = (kind: string) => ({ number }: Mark): void => {
     if (!pages.has(number)) pages.set(number, kind);

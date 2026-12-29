@@ -5,7 +5,7 @@ import { areaOf, around, onTrimmed, overlap, type Layout } from "./layout.js";
 import { pagesOf } from "./lists.js";
 import { lettersOf, pageAt, type PageMatch, type PrintedPage } from "./print.js";
 import type { BookPara } from "./read.js";
-import { notesOf, ornamentSize, textOf } from "./stories.js";
+import { numberOfPara, notesOf, ornamentSize, textOf } from "./stories.js";
 import type { Box, Graphic, Inline, StoryPara } from "./types.js";
 
 type Shape = Extract<Inline, { kind: "graphic" }>;
@@ -182,7 +182,7 @@ export function settleWordPictures({ paragraphs, notes, infos, contents, upright
       const beside = [...para.inlines.slice(0, from).reverse(), ...para.inlines.slice(end)].find((one) => one.kind === "text");
       if (letters && beside?.kind === "text") {
         put([{ kind: "text", text: letters, marks: beside.marks, isAuto: true }]);
-        told.titles.push({ page: numberOf(para.page) ?? 0, text: textOf(para).trim().replace(/\s+/g, " ") });
+        told.titles.push({ page: numberOfPara(para, numberOf) ?? 0, text: textOf(para).trim().replace(/\s+/g, " ") });
         continue;
       }
       const [first] = shapes;
@@ -190,7 +190,7 @@ export function settleWordPictures({ paragraphs, notes, infos, contents, upright
       if (!head.trim() && !isTitle && !isNote && first!.dot && shapes.length === 1 && Math.max(...sizeOf(first!)) <= DOT * size && !para.look.mark) {
         put([]);
         para.look = { ...para.look, mark: { kind: "bullet", text: first!.dot, format: "", level: 1, startAt: 1, isContinued: false, list: "" } };
-        told.dots.push(numberOf(para.page) ?? 0);
+        told.dots.push(numberOfPara(para, numberOf) ?? 0);
         continue;
       }
       const start = pageAt(print, para, Math.max(0, before.length - 1)) ?? para.page + match.offset;

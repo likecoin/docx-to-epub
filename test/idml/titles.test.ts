@@ -212,3 +212,16 @@ describe("a name over a date", () => {
     expect(styles("name", true)).toEqual([1, 0, 1, 0, 1, 0, 0]);
   });
 });
+
+describe("the name of whoever made the book", () => {
+  const levels = (credit: string, listed = "鐘聲 9"): Record<string, number> => {
+    const lines = ["山谷志", "陳大文", credit, "目錄", "木橋 5", "燈塔 7", listed, "木橋", LINE.repeat(3), "燈塔", LINE.repeat(3), listed.replace(/ \d+$/, ""), LINE.repeat(3)];
+    const infos = lines.map((text, index) => ({ index, text, styleName: [1, 7, 9, 11].includes(index) ? "title" : "body", headingLevel: 0, fontSizePt: [1, 7, 9, 11].includes(index) ? 14 : 10, bold: false, centered: false, inTable: false, pageBreakBefore: false }) as unknown as Parameters<typeof suggestTitles>[0][number]);
+    suggestTitles(infos, infos.map((_, index) => String(index + 1)));
+    return Object.fromEntries(infos.slice(1).filter(({ index }) => index < 3 || index > 6).map(({ text, headingLevel }) => [text, headingLevel]));
+  };
+  it("is no title where it stands alone, though it is set as titles are", () => {
+    expect(levels("作者：陳大文")).toMatchObject({ 陳大文: 0, 木橋: 1, 燈塔: 1, 鐘聲: 1 });
+    expect(levels("著者的話")).toMatchObject({ 木橋: 1 });
+  });
+});

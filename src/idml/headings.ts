@@ -24,8 +24,6 @@ export interface Titles {
   gaps: Map<number, "" | typeof DASH>;
   /** The titles that nothing tells but how they are set, each with the highest level it may have. */
   loose: Map<number, Level>;
-  /** The deepest level that the printed contents goes to, null where none was read. */
-  contentsLevel: Level | null;
   /** The titles that the printed contents has. */
   listed: ReadonlySet<number>;
   /** The titles that the book has in another place among the others than the page numbers of the printed contents do. */
@@ -195,7 +193,7 @@ const withoutSubtitle = (line: string): string => line.replace(/\s*(?:——|─
 
 const isTitleLike = ({ text }: ParaInfo): boolean => text.length <= TITLE_CHARS && !SENTENCE.test(text);
 /** Whether a line may be a title among others like it, where one may well ask something. */
-const isTitleOrQuestion = (info: ParaInfo): boolean => isTitleLike(info) || (info.text.length <= TITLE_CHARS && /[？！?!]$/.test(info.text));
+export const isTitleOrQuestion = (info: ParaInfo): boolean => isTitleLike(info) || (info.text.length <= TITLE_CHARS && /[？！?!]$/.test(info.text));
 /** Whether a line is as long as a paragraph, which takes more letters in Latin script. */
 const isLong = (text: string): boolean => text.length > (/\p{Script=Han}/u.test(text) ? 60 : 120);
 /** A title without the name of the book it is about, as 《山谷》解說. */
@@ -595,7 +593,11 @@ export function suggestTitles(infos: ParaInfo[], pages: string[], paged: PagedCo
     const next = infos.findIndex((one, after) => after > at && one.text);
     return next < 0 || pages[next] !== pages[at] ? [at - 1, at] : [];
   }).filter((at) => keyIn(entries, infos[at]!.text) === undefined));
-  const isOpen = (at: number): boolean => !contents.has(at) && !paged?.labels.has(at) && !paged?.authors.has(at) && !bylines.has(at) && !authors.has(at) && !signed.has(at) && !(paged?.unsure.has(at) && !isHead(infos[at]!)) && !infos[at]!.inTable && infos[at]!.text !== "";
+  // Whom the book says made it, as in 作者：甲, is no title where the name stands alone before the contents, as on the title page.
+  const makers = new Set(infos.flatMap(({ text }) => (MAKER.test(text) && text.length <= TITLE_CHARS ? text.replace(MAKER, "").split(/[、,，／/]/).map((name) => name.trim()) : [])).filter((name) => name.length > 1 && NAMES.test(name)));
+  const listStart = Math.min(...contents);
+  const isMaker = (at: number): boolean => contents.size > 0 && at < listStart && makers.has(infos[at]!.text.trim()) && keyIn(entries, infos[at]!.text) === undefined;
+  const isOpen = (at: number): boolean => !contents.has(at) && !paged?.labels.has(at) && !paged?.authors.has(at) && !bylines.has(at) && !authors.has(at) && !signed.has(at) && !isMaker(at) && !(paged?.unsure.has(at) && !isHead(infos[at]!)) && !infos[at]!.inTable && infos[at]!.text !== "";
   const sizeAt = (at: number): number => infos[at]!.fontSizePt ?? 0;
 
   // What the contents lists, once each, where it is set largest.
@@ -733,7 +735,6 @@ export function suggestTitles(infos: ParaInfo[], pages: string[], paged: PagedCo
     own.slice(1).forEach((at, i) => joined.set(own[i]!, at));
   }
   const listed = new Set(isListed);
-  const contentsLevel = isListed.size ? (Math.max(...[...isListed].map((at) => infos[at]!.headingLevel)) as Level) : null;
   // The same title of the book in another language heads a translation of what is listed.
   for (const [key, own] of found) {
     const first = own.find((at) => isListed.has(at));
@@ -860,7 +861,7 @@ export function suggestTitles(infos: ParaInfo[], pages: string[], paged: PagedCo
       loose.delete(at);
     }
   });
-  return { contents, joined, gaps, loose, contentsLevel, listed, moved };
+  return { contents, joined, gaps, loose, listed, moved };
 }
 
 /** The fewest of some titles that have to go elsewhere for the others to be in the order they are listed in. */
@@ -914,8 +915,12 @@ export function withoutMarks(text: string): string {
   return ornament ? line.slice(ornament[0].length, -ornament[1].length).trim() : text;
 }
 
+/** Whether every two letters of a title in Han have a space between them, which only sets them wide. A space in some places alone parts what it says. */
+export const isSetWide = (title: string): boolean => /^\p{Script=Han}(?:[^\S\n]+\p{Script=Han})+$/u.test(title.trim());
+export const notWide = (title: string): string => (isSetWide(title) ? title.replace(/\s+/g, "") : title);
+
 /** The words of a title as the table of contents has them; its signs stay where the text has it. */
-export const titleWords = (text: string): string => closedUp(withoutSigns(withoutMarks(text)));
+export const titleWords = (text: string): string => notWide(closedUp(withoutSigns(withoutMarks(text))));
 
 /** A word of two letters set apart, as 自 序. */
 export const SPREAD = /^(\p{Script=Han})\s+(\p{Script=Han})(?=$|[\s：:])/u;

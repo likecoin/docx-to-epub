@@ -42,6 +42,13 @@ describe("lines broken by hand", () => {
     expect(await printed(`${short[0]}${short[1]}\u2028${short[2]}`, [short], 204)).toBe(`${short[0]}${short[1]}\n${short[2]}`);
   });
 
+  it("are joined after the name of a book where a bracket is still open", async () => {
+    const lines = ["牧人趕着羊群慢慢走過村口（《木橋》", "265）孩子圍坐在樹下。"];
+    expect(await printed(lines.join("\u2028"), [lines], 204)).toBe(lines.join(""));
+    const whole = ["牧人趕着羊群慢慢走過村口的《木橋》", "孩子圍坐在樹下。"];
+    expect(await printed(whole.join("\u2028"), [whole], 204)).toBe(whole.join("\n"));
+  });
+
   it("are joined where two of them only send the rest to the next page, and not where they leave a line blank", async () => {
     const lines = ["牧人趕着羊群慢慢走過村口的老木橋", "孩子圍坐在樹下聽老人慢慢地說故事", "黃昏時分才慢慢回家去。"];
     const text = `${lines[0]}${lines[1]}\u2028\u2028${lines[2]}`;
@@ -238,12 +245,6 @@ describe("a dash of one sign", () => {
     expect((await read(texts, [2, 2], [["牧人走過木橋", "―", "孩子圍坐聽故事"], ["國號", "—", "海鳥掠過沙灘"]])).texts).toEqual([lineOf("——"), "國際書號 —— 海鳥掠過沙灘"]);
   });
 
-  it("is two in a run of other signs where print has room beside it that the text has no space for", async () => {
-    expect((await read([lineOf("―")], [], [["牧人走過木橋― 孩子圍坐聽故事"]])).texts).toEqual([lineOf("——")]);
-    expect((await read([lineOf("―")], [], [[lineOf("―")]])).texts).toEqual([lineOf("―")]);
-    expect((await read(["木橋 ― 孩子圍坐"], [], [["木橋 ― 孩子圍坐"]])).texts).toEqual(["木橋 ― 孩子圍坐"]);
-  });
-
   it("is as long as its letters are far apart, and is not told from spaces set between them all", async () => {
     // Runs of seven letters set wider than high, as is the dash.
     const pdf = fakePdf([[[40, 80, "牧人走過木橋", 7.8], [118, 80, "—", 1.3], [131, 80, "孩子圍坐聽故事", 9.1], [40, 300, REST]]]);
@@ -254,12 +255,9 @@ describe("a dash of one sign", () => {
     expect((await read(["編輯 — 牧人趕着羊群"], [], [["編輯", "— ", "牧人趕着羊群"]])).texts).toEqual(["編輯 — 牧人趕着羊群"]);
   });
 
-  it("goes by the most of its sign and use where it is not found in print", async () => {
-    const rest = ["晨霧籠罩山谷—羊群走上了山坡", "其中之一—一位漁夫", ...["編輯 — 牧人", "3—5月", "第3—第5章", "1937年—1989年", "一九三七—一九八九年", "（一九五八—）", "Smith—Jones", "“Come!”—she"].map((text) => `海鳥，${text}`)];
-    const expected = [rest[0]!.replace("—", "——"), rest[1]!.replace("—", "——"), ...rest.slice(2)];
-    expect((await read([lineOf("—"), ...rest], [2], [["牧人走過木橋", "—", "孩子圍坐聽故事"]])).texts).toEqual([lineOf("——"), ...expected]);
-    expect((await read([lineOf("—"), ...rest], [1], [["牧人走過木橋", "—", "孩子圍坐聽故事"]])).texts).toEqual([lineOf("—"), ...rest]);
-    expect((await read(["編輯 — 牧人趕着羊群", "攝影 — 漁火照亮渡口"], [2], [["編輯", "—", "牧人趕着羊群"]])).texts).toEqual(["編輯 —— 牧人趕着羊群", "攝影 —— 漁火照亮渡口"]);
+  it("is as the file has it where it is not found in print, whatever the others are", async () => {
+    const rest = ["晨霧籠罩山谷—羊群走上了山坡", "編輯 — 牧人"];
+    expect((await read([lineOf("—"), ...rest], [2], [["牧人走過木橋", "—", "孩子圍坐聽故事"]])).texts).toEqual([lineOf("——"), ...rest]);
   });
 
   it("stays alone on its line, and a pair over two lines is one dash", async () => {

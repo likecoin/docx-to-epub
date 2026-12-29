@@ -306,15 +306,25 @@ describe("what a designed page has beside a title of one line", () => {
 
 });
 
+describe("a title set wide by spaces", () => {
+  it("is without them in the contents, in what is not seen and in what is read out, but as it is on a page of text", async () => {
+    const title = "山 谷 篇";
+    const designed = await make({ title, lines: [[150, 100, title]], images: BELOW });
+    expect(designed.html.join("")).toMatch(/<title>山谷篇<\/title>[^]*<h1 class="[^"]*displaynone">山谷篇<\/h1>[^]*alt="山谷篇"/);
+    const plain = await make({ title, lines: [[150, 100, title]] });
+    expect(plain.html.join("")).toMatch(/<title>山谷篇<\/title>[^]*<h1[^>]*>山 谷 篇<\/h1>/);
+  });
+});
+
 describe("a spread that opens a chapter", () => {
   const title = "第一章　山谷";
   const { width: across, height: down } = PAGE;
   /** The photograph is on the left, the title on the right. */
-  const spread = (ground: Shape["box"], left: Line[] = []) => build({
+  const spread = (ground: Shape["box"], left: Line[] = [], change: (pdf: PdfSource) => PdfSource = (pdf) => pdf) => build({
     pages: 4, isFacing: true, styles,
     stories: { name: para(title, { style: "title", size: 30 }), body: para(BODY) + para(NEXT), ...(left.length && { left: para(left[0]![2]) }) },
     items: [{ page: 1, story: "name", box: [100, 80, 360, 120] }, { page: 2, story: "body", box: [40, 60, 360, 540] }, ...(left.length ? [{ page: 0, story: "left", box: [40, 60, 360, 90] as ItemSpec["box"] }] : [])],
-  }, printed([[...left, [across + 150, 100, title]], [[40, 80, BODY], [40, 110, NEXT]]], { 1: [{ ...drawing(...ground), isPlain: true }, drawing(80, 100, 380, 500)] }, { isSpread: true }), title);
+  }, change(printed([[...left, [across + 150, 100, title]], [[40, 80, BODY], [40, 110, NEXT]]], { 1: [{ ...drawing(...ground), isPlain: true }, drawing(80, 100, 380, 500)] }, { isSpread: true })), title);
   const shapeOf = async ({ html, sizeOf }: Awaited<ReturnType<typeof build>>): Promise<number> => {
     const { width, height } = await sizeOf(/Images\/([^"]+)"/.exec(html.join(""))![1]!);
     return width! / height!;
@@ -325,6 +335,34 @@ describe("a spread that opens a chapter", () => {
     expect(made.html.join("")).toContain("displaynone");
     expect(await shapeOf(made)).toBeCloseTo((2 * across) / down, 2);
     expect(made.html.join("").split("<img")).toHaveLength(2);
+  });
+
+  it("goes in without the page beside where that is but the grain of its ground, of which nothing is told", async () => {
+    /** Paints the first page over: a grain on both halves, and a square on the left one or none, or a thin line there with no grain; `shows` is the facing page showing at the edge of it. */
+    const grained = (hasPicture: boolean, line = 0, shows = false) => (pdf: PdfSource): PdfSource => {
+      const over = (render: PdfSource["render"]): PdfSource["render"] => async (number, scale) => {
+        const raster = await render(number, scale);
+        if (number !== 1) return raster;
+        const { data, width, height } = raster;
+        for (let i = 0; i < width * height; i += 1) {
+          const [x, y] = [(i % width) / scale, Math.floor(i / width) / scale];
+          if (data[i * 4]! < 20 && x > across) continue;
+          const tone = shows && Math.floor(x) === across - 1 ? 60 : line ? (Math.floor(x) === 150 && y > 200 && y < 300 ? line : 240) : hasPicture && x > 100 && x < 200 && y > 200 && y < 300 ? 90 : 170 + ((i * 7919) % 41);
+          data.set([tone, tone, tone, 255], i * 4);
+        }
+        return raster;
+      };
+      return { ...pdf, render: over(pdf.render), renderWithout: over(pdf.renderWithout!) };
+    };
+    const made = await spread([0, 0, 2 * across, down], [], grained(false));
+    expect(await shapeOf(made)).toBeCloseTo(across / down, 2);
+    expect(find(made.built, "pictures-halved")).toBeUndefined();
+    for (const code of ["pictures-skipped", "pdf-only-picture"]) expect(find(made.built, code)).toBeUndefined();
+    expect((await spread([0, 0, 2 * across, down], [], grained(false, 0, true))).built.report.map(({ code }) => code)).not.toContain("pdf-only-picture");
+    const other = await spread([0, 0, 2 * across, down], [], grained(true));
+    expect(other.built.report.map(({ code }) => code)).toContain("pdf-only-picture");
+    // A dark one, and one that is hardly seen.
+    for (const line of [60, 215]) expect((await spread([0, 0, 2 * across, down], [], grained(false, line))).built.report.map(({ code }) => code)).toContain("pdf-only-picture");
   });
 
   it("goes in without the page beside where that has text", async () => {

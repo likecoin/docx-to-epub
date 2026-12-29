@@ -100,10 +100,10 @@ const GAP_MOST = 8;
 /** So few letters off the line before a text are its number or a large initial. */
 const INITIAL_MOST = 3;
 
-/** Measures how far print has paragraphs from those before them, as a blank line may be of any height, and what is usual for those set alike. */
-function gapsIn(paragraphs: BookPara[], print: PrintedPage[], isVertical: boolean, size: number): { gaps: Map<BookPara, number>; usualGaps: Map<string, number> } {
+/** Measures how far print has paragraphs from those before them, as a blank line may be of any height, and what is usual for those set alike, `main` being two paragraphs of the running text. */
+function gapsIn(paragraphs: BookPara[], print: PrintedPage[], isVertical: boolean, size: number, main: string | undefined): { gaps: Map<BookPara, number>; usualGaps: Map<string, number> } {
   const pitches = new Map<string, number[]>();
-  const apart = new Map<BookPara, { pair: string; far: number; line: number | null; hasBlank: boolean; isSpaced: boolean }>();
+  const apart = new Map<BookPara, { pair: string; space: string; far: number; line: number | null; hasBlank: boolean; isSpaced: boolean }>();
   const isDown = (from: number, to: number): number => (isVertical ? from - to : to - from);
   paragraphs.forEach((para, i) => {
     if (!para.place || !para.size || !isText(para)) return;
@@ -133,7 +133,7 @@ function gapsIn(paragraphs: BookPara[], print: PrintedPage[], isVertical: boolea
     const far = isDown(lowest(isFound ? across.slice(at, at + said.length) : across.slice(Math.max(before.place.at, start - LINE_END), start)), first);
     const hasBlank = !!para.blanks || /^\s*\n/.test(textOf(para));
     const isSpaced = before.look.after + para.look.before > 0;
-    if (far > 0 && far < GAP_MOST * size) apart.set(para, { pair: pairOf(before, para), far, line, hasBlank, isSpaced });
+    if (far > 0 && far < GAP_MOST * size) apart.set(para, { pair: pairOf(before, para), space: [before.look.after, para.look.before, para.blanks, before.size, para.size].join("|"), far, line, hasBlank, isSpaced });
   });
   const gaps = new Map<BookPara, number>();
   const alike = new Map<string, number[]>();
@@ -152,8 +152,11 @@ function gapsIn(paragraphs: BookPara[], print: PrintedPage[], isVertical: boolea
     append(alike, pair, gap);
   }
   const usualGaps = new Map([...alike].filter(([, all]) => all.length >= MEASURED).map(([pair, all]) => [pair, middleOf(all)]));
+  // What is set apart from the running text only by how far it is set in has the space of that.
+  const mainSpace = [...apart.values()].find(({ pair }) => pair === main)?.space;
   for (const [para, gap] of gaps) {
-    const usual = usualGaps.get(apart.get(para)!.pair);
+    const { pair, space } = apart.get(para)!;
+    const usual = usualGaps.get(pair) ?? (space === mainSpace ? usualGaps.get(main!) : undefined);
     // Those that print has right under each other, as in a list, stay so.
     if (usual !== undefined && gap >= SAME_GAP && Math.abs(gap - usual) < ALIKE) gaps.set(para, usual);
   }
@@ -246,15 +249,16 @@ export function usualOf(paragraphs: BookPara[], { print, layout, match, isVertic
   for (const para of own) colours.set(para.look.colour, (colours.get(para.look.colour) ?? 0) + textOf(para).length);
   const pitch = (middleOf(pitches) || BLANK_LINE * letter) / letter;
   const blanks = middleOf(own.map((para) => para.blanks));
-  const { gaps, usualGaps } = gapsIn(paragraphs, print, isVertical, letter);
-  const measured = { size: letter, pitch, gaps };
   const isOwn = new Set(own);
   const pairs = new Map<string, number>();
   paragraphs.forEach((para, i) => {
     const before = paragraphs[i - 1];
     if (before && isOwn.has(before) && isOwn.has(para) && para.blanks === blanks) pairs.set(pairOf(before, para), (pairs.get(pairOf(before, para)) ?? 0) + 1);
   });
-  const gap = usualGaps.get(mainOf(pairs) ?? "") ?? middleOf(own.map(({ look: { before, after } }) => before + after)) / letter + blanks * pitch;
+  const main = mainOf(pairs);
+  const { gaps, usualGaps } = gapsIn(paragraphs, print, isVertical, letter, main);
+  const measured = { size: letter, pitch, gaps };
+  const gap = usualGaps.get(main ?? "") ?? middleOf(own.map(({ look: { before, after } }) => before + after)) / letter + blanks * pitch;
   // The blank line between two paragraphs of the text is left out where a page ends between them, unless those about it have none either.
   const isTight = (at: number): boolean => {
     const [before, para] = [paragraphs[at - 1], paragraphs[at]];

@@ -1,11 +1,13 @@
+import type { PdfSource } from "../tables/pdf.js";
 import type { ReportItem } from "../types.js";
 import { indexAfter } from "../text/letters.js";
+import { drawnDashes } from "./dash-lengths.js";
 import { holds, type Layout } from "./layout.js";
-import { pagesOf } from "./lists.js";
+import { append, pagesOf } from "./lists.js";
 import { NOTED, lettersOf, pageAt, reachIn, type PageMatch, type Place, type PrintedPage } from "./print.js";
 import type { BookPara } from "./read.js";
 import { unmarked } from "./marks.js";
-import { isRun, splitAt, textOf } from "./stories.js";
+import { pageName, isRun, splitAt, textOf } from "./stories.js";
 import type { Inline, StoryPara, TextFrame } from "./types.js";
 
 /** A line that ends no further than this from the edge of its frame, in its own size and from where its last letter begins, is full. */
@@ -403,7 +405,7 @@ export function joinFullLines(paragraphs: BookPara[], notes: BookPara[], { print
       const before = textOf({ inlines: inlines.slice(0, index) });
       // What is quoted may well end where the line does, but where there are several lines, each is meant.
       const isQuoted = CLOSES.test(before);
-      if ((ENDS.test(before) && !(isQuoted && lines.length === 2)) || ADDRESS.test(before) || /\n\s*$/.test(before) || isListed(lines, before.split("\n").length - 1)) return null;
+      if ((ENDS.test(before) && !OPEN.test(before.trimEnd()) && !(isQuoted && lines.length === 2)) || ADDRESS.test(before) || /\n\s*$/.test(before) || isListed(lines, before.split("\n").length - 1)) return null;
       const after = textOf({ inlines: inlines.slice(index + 1) });
       if (!after.trim() || (isBroken && !GLOSS.test(after) ? /^\s/ : /^\s{2}/).test(after) || (isQuoted && /^[「『“‘]/.test(after))) return null;
       const end = ends.get(index)?.end;
@@ -453,11 +455,15 @@ const DASHES = ["─", "—", "―"];
 const TWO_EM = "\u2e3a";
 /** A dash this many times as long as it is high, or longer, takes the room of two letters. */
 const WIDE = 1.25;
-/** The letter next to a dash is looked for past so many signs. */
-const NEAR = 8;
 /** So many letters on either side tell which of the printed dashes one is, or as few as this together. */
 const BESIDE = 4;
 const BESIDE_MIN = 3;
+/** The letter next to a dash is looked for past so many signs. */
+const NEAR = 8;
+/** So many dashes for one use, all as long, tell of one that cannot be measured. */
+const DASHES_MIN = 3;
+/** What is told of the words on either side of a dash. */
+const CONTEXT = 8;
 const HAN_NUMERAL = "[〇○零一二三四五六七八九十百]";
 /** What a range from one number to another has before its dash, a lone Han numeral being as likely a word, and what it has after. */
 const RANGE_FROM = new RegExp(`(?:\\p{N}|${HAN_NUMERAL}{2}|(?:\\p{N}|${HAN_NUMERAL})\\s*[年月日時頁章節回歲])$`, "u");
@@ -472,6 +478,9 @@ function dashesIn(text: string, sign: string): number[] {
   return [...text.matchAll(new RegExp(`(?<![─—―]\\n*)${sign}(?!\\n*[─—―])`, "g"))].map(({ index }) => index).filter((index) => !/(?:^|\n)\s*$/.test(text.slice(0, index)) || !/^\s*(?:\n|$)/.test(text.slice(index + 1)));
 }
 
+/** Whether a dash is one of several in one number, as that of a book. */
+const isInNumber = (text: string, index: number): boolean => (`${/[\p{N}─—―]*$/u.exec(text.slice(0, index))![0]}${/^[\p{N}─—―]*/u.exec(text.slice(index))![0]}`.match(/\p{N}[─—―](?=\p{N})/gu)?.length ?? 0) > 1;
+
 /** What a dash is used for, as a book may well have one of a range, between Latin words or with a space beside it shorter than the others. */
 function useOf(text: string, index: number): "spaced" | "range" | "latin" | "other" {
   const [before, after] = [text.slice(0, index), text.slice(index + 1)];
@@ -485,7 +494,6 @@ interface Beside {
   before: string;
   after: string;
   isWide: boolean | null;
-  hasGap: boolean;
   /** Which of the printed pages it is on. */
   page: number;
 }
@@ -494,7 +502,8 @@ interface Beside {
 function printedAt(printed: Beside[], text: string, index: number, page: number | null): Beside[] {
   const before = lettersOf(text.slice(0, index)).slice(-BESIDE);
   const after = lettersOf(text.slice(index + 1)).slice(0, BESIDE);
-  if (before.length + after.length < BESIDE_MIN) return [];
+  // With fewer, as in a word that is cut short or a name, only one on its own page between those alone may be it.
+  if (before.length + after.length < BESIDE_MIN) return printed.filter((one) => one.page === page && before + after !== "" && one.before.endsWith(before) && one.after.startsWith(after));
   const away = (one: Beside): number => (page === null ? 0 : Math.abs(one.page - page));
   const nearest = (all: Beside[]): Beside[] => {
     const least = Math.min(...all.map(away));
@@ -506,39 +515,70 @@ function printedAt(printed: Beside[], text: string, index: number, page: number 
     (one.before.endsWith(before) || (one.before.length < BESIDE && before.endsWith(one.before))) &&
     (one.after.startsWith(after) || (one.after.length < BESIDE && after.startsWith(one.after))));
   if (between.length) return nearest(between);
-  return page === null ? [] : nearest(printed.filter((one) => away(one) <= 1 && ((before.length === BESIDE && one.before === before) || (after.length === BESIDE && one.after === after))));
+  if (page === null) return [];
+  const beside = nearest(printed.filter((one) => away(one) <= 1 && ((before.length === BESIDE && one.before === before) || (after.length === BESIDE && one.after === after))));
+  // A font may give some letters as others, so those next to the dash itself may have to do.
+  return beside.length ? beside : printed.filter((one) => {
+    if (one.page !== page) return false;
+    const [left, right] = [alike([...one.before].reverse(), [...before].reverse()), alike([...one.after], [...after])];
+    return left > 0 && right > 0 && left + right >= BESIDE_MIN;
+  });
 }
 
-/** Writes each dash that print draws two letters wide from one sign as two, as it is wanted on a screen; one that cannot be measured goes by the most of its sign and use. */
-export function widenDashes(paragraphs: BookPara[], notes: Map<string, StoryPara[]>, { print, match }: Pick<Print, "print" | "match">): void {
-  const printed = print.flatMap(({ letters, dashes = [] }, page) => dashes.map(({ at, length, hasGap }): Beside => ({
+/** How many letters two texts begin with alike. */
+function alike(a: string[], b: string[]): number {
+  const end = a.findIndex((letter, i) => letter !== b[i]);
+  return end < 0 ? a.length : end;
+}
+
+/** A dash that cannot be measured, with the page of the PDF that it is on where that is known, and the words about it. */
+export interface UnsureDash {
+  para: StoryPara;
+  number: number | null;
+  words: string;
+}
+
+/** Writes each dash that print draws two letters wide from one sign as two, as it is wanted on a screen. One that cannot be measured is as long as all others for the same use, or else stays as the file has it, whatever room is beside it; both are given back. */
+export async function widenDashes(paragraphs: BookPara[], notes: Map<string, StoryPara[]>, { print, match }: Pick<Print, "print" | "match">, pdf: PdfSource): Promise<UnsureDash[]> {
+  const printed = print.flatMap(({ letters, dashes = [] }, page) => dashes.map(({ at, length }): Beside => ({
     before: letters.slice(Math.max(0, at - BESIDE), at),
     after: letters.slice(at, at + BESIDE),
     isWide: length === null ? null : length >= WIDE,
-    hasGap,
     page,
   })));
   const pages = new Map<StoryPara, number>(paragraphs.map((para) => [para, para.page + match.offset]));
   const paras = [...paragraphs, ...[...notes.values()].flat()];
   // What is beside a dash may be in a run of another look, so it is found in the text of them all.
-  const alike = new Map<string, { para: StoryPara; index: number; isWide: boolean | null }[]>();
-  for (const para of paras) {
+  const all = paras.flatMap((para) => {
     const text = spacedText(para);
-    for (const sign of DASHES) {
-      for (const index of dashesIn(text, sign)) {
-        const own = printedAt(printed, text, index, pages.get(para) ?? null);
-        const use = useOf(text, index);
-        const isWide = own.length && own.every((one) => one.isWide === own[0]!.isWide) ? own[0]!.isWide : null;
-        // Room beside it that the text has no space for is taken up by the dash.
-        const isOverGap = use === "other" && own.length > 0 && own.every(({ hasGap }) => hasGap);
-        alike.set(sign + use, [...(alike.get(sign + use) ?? []), { para, index, isWide: isWide ?? (isOverGap || null) }]);
-      }
+    return DASHES.flatMap((sign) => dashesIn(text, sign).map((index) => ({ sign, index }))).map(({ sign, index }) => ({ para, index, text, use: sign + useOf(text, index), own: printedAt(printed, text, index, pages.get(para) ?? null) }));
+  });
+  // Drawing a page takes long, and most have no dash that is to be measured there.
+  const unknown = new Map<number, Beside[]>();
+  for (const one of new Set(all.flatMap(({ own }) => own.filter(({ isWide }) => isWide === null)))) append(unknown, print[one.page]!.number, one);
+  for (const [number, own] of unknown) {
+    const drawn = await drawnDashes(pdf, number);
+    for (const one of own) {
+      const same = drawn.filter(({ before, after }) => (before || after) && one.before.endsWith(before.slice(-BESIDE)) && one.after.startsWith(after.slice(0, BESIDE)));
+      if (same.length && same.every(({ length }) => length >= WIDE === same[0]!.length >= WIDE)) one.isWide = same[0]!.length >= WIDE;
     }
   }
   const wide = new Map<StoryPara, Set<number>>();
-  for (const dashes of alike.values()) {
-    const isMostly = dashes.filter(({ isWide }) => isWide).length > dashes.filter(({ isWide }) => isWide === false).length;
-    for (const { para, index, isWide } of dashes) if (isWide ?? isMostly) wide.set(para, (wide.get(para) ?? new Set<number>()).add(index));
+  /** Null where print does not tell. */
+  const isWideIn = (own: Beside[]): boolean | null => (own.length && own.every(({ isWide }) => isWide === own[0]!.isWide) ? own[0]!.isWide : null);
+  const known = new Map<string, boolean[]>();
+  for (const { use, own } of all) { const isWide = isWideIn(own); if (isWide !== null) append(known, use, isWide); }
+  const unsure: UnsureDash[] = [];
+  for (const { para, index, text, use, own } of all) {
+    let isWide = isWideIn(own);
+    if (isWide === null && !isInNumber(text, index)) {
+      const others = known.get(use) ?? [];
+      isWide = others.length >= DASHES_MIN && others.every(Boolean);
+      const page = pages.get(para);
+      const at = own[0]?.page ?? (page === undefined || (para as BookPara).isPageUnsure ? null : pageAt(print, para as BookPara, lettersOf(text.slice(0, index)).length) ?? page);
+      unsure.push({ para, number: at === null ? null : print[at]?.number ?? null, words: `${text.slice(0, index).trimStart().slice(-CONTEXT)}${isWide ? "——" : text[index]}${text.slice(index + 1, index + 1 + CONTEXT).trimEnd()}`.replaceAll("\n", " ") });
+    }
+    if (isWide) wide.set(para, (wide.get(para) ?? new Set<number>()).add(index));
   }
   for (const para of paras) {
     let start = 0;
@@ -548,4 +588,21 @@ export function widenDashes(paragraphs: BookPara[], notes: Map<string, StoryPara
       return isRun(one) ? { ...one, text: one.text.replace(/[─—―\u2e3a]/g, (dash, at: number) => (dash === TWO_EM || wide.get(para)?.has(from + at) ? "——" : dash)) } : one;
     });
   }
+  return unsure;
+}
+
+/** Tells of the dashes whose length is not known, by the page of each, or by the title over it where that is not known either. */
+export function dashItems(unsure: UnsureDash[], notes: Map<string, StoryPara[]>, titleOver: (para: StoryPara) => string | null): ReportItem[] {
+  if (!unsure.length) return [];
+  const inNotes = new Set([...notes.values()].flat());
+  const whereOf = ({ para, number }: UnsureDash): string => {
+    if (number !== null) return pageName(number);
+    if (inNotes.has(para)) return "註釋";
+    const title = titleOver(para);
+    return title ? `〈${title}〉` : pageName(null);
+  };
+  return [{
+    level: "yellow", code: "dashes-unsure", message: `有 ${unsure.length} 個破折號在 PDF 量不到長短，已按書內同類的或 INDD 的寫法處理，請對照印刷`,
+    detail: unsure.map((one) => `${whereOf(one)}：${one.words}`).join("\n"), pages: pagesOf(unsure.flatMap(({ number }) => number ?? [])),
+  }];
 }

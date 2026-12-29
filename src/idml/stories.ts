@@ -67,8 +67,12 @@ export const saidTogether = (lines: { text: string; isItem: boolean }[]): string
 const EXCERPT = 24;
 export const excerpt = (text: string): string => `「${text.replace(/\s+/g, " ").slice(0, EXCERPT)}${text.length > EXCERPT ? "⋯⋯" : ""}」`;
 
+/** Where in the PDF something is said to be, by the number of its page, which there is none of where that is not known. */
+export const pageName = (number: number | null): string => (number ? `PDF 第 ${number} 頁` : "頁碼未能確定");
+/** What the page that a paragraph is on is called, null where it may be on any of several. */
+export const numberOfPara = <T>({ page, isPageUnsure }: { page: number; isPageUnsure?: true }, numberOf: (page: number) => T): T | null => (isPageUnsure ? null : numberOf(page));
 /** How a paragraph is told of: its page of the PDF and its first words. */
-export const excerptOn = (number: number | null, para: Pick<StoryPara, "inlines">): string => `PDF 第 ${number ?? "?"} 頁：${textOf(para).trim().slice(0, 40)}`;
+export const excerptOn = (number: number | null, para: Pick<StoryPara, "inlines"> & { isPageUnsure?: true }): string => `${pageName(para.isPageUnsure ? null : number)}：${textOf(para).trim().slice(0, 40)}`;
 
 export const notesOf = ({ inlines }: Pick<StoryPara, "inlines">): string[] => inlines.flatMap((one) => (one.kind === "note" ? [one.id] : []));
 
@@ -249,6 +253,8 @@ class StoryReader {
     if (!draft.chars) for (const count of draft.unseenCounts) count();
     const { sizes, boldChars, chars, unseenCounts: _, fills, charStyles, properties, after, isRest, lifted, blankLines, lines, shifted, ...para } = draft;
     para.size = mainOf(sizes) ?? sizeOf(properties);
+    // Told to begin its later lines where the first does, before any word, all of it is set in as far.
+    if (para.setInHere === "") para.look = { ...para.look, left: para.look.left + para.look.first, first: 0 };
     if (sizes.size > 1) para.largest = Math.max(...sizes.keys());
     if (lines.length > 1) para.lineSizes = lines.map(mainOf);
     para.bold = chars > 0 ? boldChars * 2 > chars : isBold(properties);

@@ -10,9 +10,9 @@ import { child, openIdml, propertiesOf, type IdmlPackage } from "./package.js";
 import { drawnAgain, runOf, type PrintedPage, type Run } from "./print.js";
 import type { BookPara } from "./read.js";
 import { codeName, isSignFont, signOf } from "./signs.js";
-import { hiddenConditions, isUnder, textOf } from "./stories.js";
+import { numberOfPara, pageName, hiddenConditions, isUnder, textOf } from "./stories.js";
 import { setOn, wholeOf, type IdmlStyles } from "./styles.js";
-import type { StoryPara } from "./types.js";
+import type { Box, StoryPara } from "./types.js";
 
 // A no-break space and a soft hyphen have the codes that signs have in a font of signs, and InDesign may write either.
 // Print tells which it is. Those that are signs get the private code of theirs, before anything else reads the file.
@@ -291,6 +291,12 @@ const TABBED = 4;
 
 export const lineOf = (run: Run): { start: number; middle: number } => (run.isDown ? { start: run.y, middle: run.x } : { start: run.x, middle: run.y });
 
+/** The box of a run on its page, and so far past its end. */
+export function boxOfRun(run: Run, past = 0): Box {
+  const [{ start, middle }, half, end] = [lineOf(run), run.height / 2, lineOf(run).start + run.length + past];
+  return run.isDown ? { x0: middle - half, y0: start, x1: middle + half, y1: end } : { x0: start, y0: middle - half, x1: end, y1: middle + half };
+}
+
 /** The stretches of the page where the sign would be: the gap in a line, or the end of one and the start of the next. */
 function stretchesOf({ hasTab }: Doubt, [before, after]: Spot): { isOneLine: boolean; ends: [Stretch | null, Stretch | null] } {
   const end = before && lineOf(before.run).start + before.run.length * before.to;
@@ -407,11 +413,11 @@ export function unsureSignItems(unsure: Doubt[], paragraphs: BookPara[], notes: 
     const own = ways.map((way) => paragraphs.find(way)).find((one) => one !== undefined);
     const isNote = !own && ways.some((way) => notes.some(way));
     if (!own && !isNote && (head || tail)) return [];
-    const page = own ? numberOf(own.page) : null;
+    const page = own ? numberOfPara(own, numberOf) : null;
     const sign = signOf(String.fromCodePoint(0xf000 + letter.codePointAt(0)!), font);
     const name = `${sign ? ` ${sign}` : ""}（${font} ${codeName(letter)}）`;
     const where = head ? `「${head}」後面` : tail ? `「${tail}」前面` : "只有符號的一行";
-    return [{ page, text: `${isNote ? "註釋" : `PDF 第 ${page ?? "?"} 頁`}：${where}${isSign ? `的符號${name}是按同類符號補上` : `可能欠一個符號${name}`}` }];
+    return [{ page, text: `${isNote ? "註釋" : pageName(page)}：${where}${isSign ? `的符號${name}是按同類符號補上` : `可能欠一個符號${name}`}` }];
   });
   if (!rows.length) return [];
   return [{

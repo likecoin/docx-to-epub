@@ -1,6 +1,6 @@
 import type { PdfSource, Raster } from "../tables/pdf.js";
 import type { BookMeta, ImageProcessor, ImageRef, ReportItem } from "../types.js";
-import { cropped, cutter, inkOf, pictureFile, picturesOn, scaled, withoutText } from "./capture.js";
+import { cropped, cutter, inkOf, pictureFile, picturesOn, scaled, squaresOf, withoutText } from "./capture.js";
 import { drawnOpener } from "./drawn-titles.js";
 import { isNumber } from "./headings.js";
 import { around, clipped, grown, overlap, shifted } from "./layout.js";
@@ -214,6 +214,30 @@ function isOneGround(page: Raster, ...halves: Box[]): boolean {
   return spots.filter((i) => isDark(page, i) && [0, 1, 2].every((c) => Math.abs(page.data[i + c]! - page.data[first + c]!) <= ALIKE)).length >= ONE_GROUND * spots.length;
 }
 
+/** A page in so many squares across and down is of one ground, paper or not, where none is this far from the first: the grain of a texture evens out, and a drawing does not. */
+const EVEN = { across: 24, down: 34, far: 12 };
+/** Grain is all over the page, so that no square has less than this share of the most in any, and hardly a pixel of it is as far off as a stroke. A thin drawing is in some squares alone. */
+const GRAIN = { least: 1 / 6, stroke: 48, strokes: 0.0005 };
+function isEven(page: Raster): boolean {
+  const { across, down, far } = EVEN;
+  const { data, width, height } = page;
+  if (width < across || height < down) return false;
+  const means = squaresOf(page, across, down);
+  if (!means.every((value, i) => Math.abs(value - means[i % 3]!) <= far)) return false;
+  const most = new Float64Array(across * down);
+  let strokes = 0;
+  // At its edges the facing page may show.
+  for (let y = BLEEDS; y < height - BLEEDS; y += 1) for (let x = BLEEDS; x < width - BLEEDS; x += 1) {
+    const i = (y * width + x) * 4;
+    const off = Math.max(Math.abs(data[i]! - means[0]!), Math.abs(data[i + 1]! - means[1]!), Math.abs(data[i + 2]! - means[2]!));
+    if (off > GRAIN.stroke) strokes += 1;
+    const square = Math.floor((y * down) / height) * across + Math.floor((x * across) / width);
+    if (off > most[square]!) most[square] = off;
+  }
+  const largest = Math.max(...most);
+  return strokes <= GRAIN.strokes * width * height && (largest <= far || Math.min(...most) >= GRAIN.least * largest);
+}
+
 /** Letters that are to be seen on a page: those of a title, or of all it says. */
 interface Said {
   size: number;
@@ -319,7 +343,7 @@ async function lookAt(book: IdmlBook, pdf: PdfSource, page: number, said: Said[]
     const { width: across, height: down } = layout.pages[at - match.offset] ?? layout.pages[page]!;
     const half = shifted({ x0: 0, y0: 0, x1: across, y1: down }, one.left, one.top);
     const [other, said] = [drawn, all].map((own) => cropped(own, scaled(half, SCALE))) as [Raster, Raster];
-    return [{ page: at - match.offset, half, isBare: !other.data.some((value, i) => Math.abs(value - said.data[i]!) > SEEN), isBlank: !inkOf(other, { x0: 0, y0: 0, x1: other.width, y1: other.height }) }];
+    return [{ page: at - match.offset, half, isBare: !other.data.some((value, i) => Math.abs(value - said.data[i]!) > SEEN), isBlank: !inkOf(other, { x0: 0, y0: 0, x1: other.width, y1: other.height }) || isEven(other) }];
   });
   const joined = isFull && !apart ? others.filter(({ half, isBare }) => isBare && isOneGround(drawn, scaled(trim, SCALE), scaled(half, SCALE))) : [];
   const { x0, y0, x1, y1 } = [shown, ...joined.map(({ half }) => half)].reduce(around);

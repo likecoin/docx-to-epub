@@ -6,7 +6,7 @@ import { pagesOf } from "./lists.js";
 import type { ListMark } from "./looks.js";
 import { lettersOf, type PrintedPage } from "./print.js";
 import type { BookPara } from "./read.js";
-import { gapped, textOf } from "./stories.js";
+import { numberOfPara, pageName, gapped, textOf } from "./stories.js";
 import type { Inline, Marks, StoryPara } from "./types.js";
 
 /** How InDesign names the ways to count, by the first of their numbers. */
@@ -115,8 +115,8 @@ export function writeNumbers(paragraphs: BookPara[], print: PrintedPage[], numbe
   return [{
     level: unsure.length ? "yellow" : "green", code: "auto-numbers",
     message: unsure.length ? `有 ${count} 段由 InDesign 自動編號，其中 ${unsure.length} 段的號碼在 PDF 找不到，請核對` : `有 ${count} 段由 InDesign 自動編號，號碼已與 PDF 核對`,
-    detail: unsure.map((para) => `${numberOf(para.page) === null ? "" : `PDF 第 ${numberOf(para.page)} 頁：`}${textOf(para).trim().slice(0, 30)}`).join("\n"),
-    pages: pagesOf((unsure.length ? unsure : numbered).flatMap(({ page }) => numberOf(page) ?? [])),
+    detail: unsure.map((para) => `${pageName(numberOfPara(para, numberOf))}：${textOf(para).trim().slice(0, 30)}`).join("\n"),
+    pages: pagesOf((unsure.length ? unsure : numbered).flatMap((para) => numberOfPara(para, numberOf) ?? [])),
   }];
 }
 

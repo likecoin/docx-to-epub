@@ -1,7 +1,7 @@
 import { pagesOf } from "./lists.js";
 import type { PrintedPage } from "./print.js";
 import type { BookPara } from "./read.js";
-import { textOf } from "./stories.js";
+import { pageName, textOf } from "./stories.js";
 import { lettersOf } from "../text/letters.js";
 import type { ReportItem } from "../types.js";
 
@@ -85,7 +85,7 @@ export function numberNotes(marks: NoteMark[], { opensFile, canOpen, numbersOf, 
   const counted = (why: string, own: BookPara[]): Numbering => {
     if (marks.every(({ n }, i) => n === i + 1)) return { shown: new Map(), opens: [], report: [] };
     const naming = numbersOf(paragraphs.filter((para) => REFERS.test(textOf(para))));
-    const detail = [`${why}：PDF 第 ${numbersOf(own).join("、")} 頁`, ...(naming.length ? [`正文提到註釋的號碼，要按新號碼修改：PDF 第 ${naming.join("、")} 頁`] : [])];
+    const detail = [`${why}：${numbersOf(own).length ? `PDF 第 ${numbersOf(own).join("、")} 頁` : pageName(null)}`, ...(naming.length ? [`正文提到註釋的號碼，要按新號碼修改：PDF 第 ${naming.join("、")} 頁`] : [])];
     return { shown: new Map(), opens: [], report: [{ level: "yellow", code: "notes-counted", message: "註釋的號碼在全書連續編排，可能和印刷不同，請核對", detail: detail.join("\n"), pages: pagesOf([...numbersOf(own), ...naming]) }] };
   };
   const unread = marks.filter(({ n }) => n === null);

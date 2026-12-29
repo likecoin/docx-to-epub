@@ -3,13 +3,13 @@ import { isNamedBeside, isNumber, joinedTitle, nameAfterNumber, sortedLetters, s
 import { append, pagesOf } from "./lists.js";
 import { lettersOf } from "./print.js";
 import type { IdmlBook } from "./read.js";
-import { excerpt, textOf } from "./stories.js";
+import { excerpt, numberOfPara, pageName, textOf } from "./stories.js";
 
 type Book = Pick<IdmlBook, "paragraphs" | "infos" | "contents" | "gaps" | "print" | "match">;
 
-export const pageIn = ({ paragraphs, print, match }: Pick<IdmlBook, "paragraphs" | "print" | "match">, index: number): number | null => print[paragraphs[index]!.page + match.offset]?.number ?? null;
+export const pageIn = ({ paragraphs, print, match }: Pick<IdmlBook, "paragraphs" | "print" | "match">, index: number): number | null => numberOfPara(paragraphs[index]!, (page) => print[page + match.offset]?.number ?? null);
 export const told = (code: string, message: string, own: { number: number | null; said: string }[]): ReportItem[] => (own.length ? [{
-  level: "yellow", code, message, detail: own.map(({ number, said }) => `PDF 第 ${number ?? "?"} 頁${said}`).join("\n"), pages: pagesOf(own.flatMap(({ number }) => number ?? [])),
+  level: "yellow", code, message, detail: own.map(({ number, said }) => `${pageName(number)}${said}`).join("\n"), pages: pagesOf(own.flatMap(({ number }) => number ?? [])),
 }] : []);
 
 /** An entry whose number says no more, as 14 山谷, called what it is. */

@@ -12,6 +12,7 @@ import { originsOf, type Origin } from "./origins.js";
 import { PROBE_MIN, hiddenIn, lettersOf, ownersOf, printedPage } from "./print.js";
 import { CUT, wordsOn } from "./openers.js";
 import { asOne, lappedIn, photographIn } from "./lapped.js";
+import { overruled as overrule } from "./overruled.js";
 import { ARROWS, byReading } from "./order.js";
 import { shownImages } from "./pictures.js";
 import { slotOf } from "./picture-places.js";
@@ -220,10 +221,17 @@ export async function cutPlates(book: IdmlBook, pdf: PdfSource, processor: Image
   const isSpokenOf = (at: number): boolean => paragraphs.some((para) => Math.abs(para.page - at) <= 1 && SPOKEN_OF.test(textOf(para)));
 
   const isOpenerAt = ({ printed, at }: { printed: (typeof print)[number]; at: number }): boolean => printed.letters.length <= OPENER_LETTERS && paragraphs.some((para, index) => titles.has(index) && para.page === at);
-  const { judged: same, groups, differing } = await agreed(pdf, judged, await likeJudged(book, pdf, judged), ({ number }) => {
+  const { judged: agreedOn, groups, differing } = await agreed(pdf, judged, await likeJudged(book, pdf, judged), ({ number }) => {
     const own = print.flatMap((printed, at) => (printed.number === number ? [{ printed, at: at - match.offset }] : []));
     return own.every(({ at }) => at < firstTitle) || own.some(isOpenerAt);
   });
+  /** What is in the book on a page before any is cut out here. */
+  const shownOn = (number: number): Mark[] => [...(known.tables ?? []).map((one) => printedAt(book, one)), ...(known.whole ?? [])].filter((one) => one.number === number);
+  const { judged: same, kept: againstReply } = await overrule(book, pdf, agreedOn, ({ number }, { box, isTaken }) => isTaken || isWithin({ number, box }, shownOn(number)));
+  /** Tells of those kept against what a model says of them, once they are in the book. */
+  const noteKept = (page: PageCandidates, ids: string[]): void => {
+    for (const { id } of againstReply.filter((one) => one.page === page && ids.includes(one.id))) note(overruled, page, [id], `約佔版面 ${Math.round(page.candidates.find((one) => one.id === id)!.share * 100)}%`);
+  };
   /** The place of a picture on several pages, among all of its own. */
   const groupOf = (page: PageCandidates, id: string): Shown[] | undefined => groups.find((group) => group.some((shown) => shown.page.number === page.number && shown.one.id === id));
   let noted = 0;
@@ -234,6 +242,12 @@ export async function cutPlates(book: IdmlBook, pdf: PdfSource, processor: Image
     const row = group && rows.find((one) => one.group === group && one.text === text);
     if (row) row.numbers.push(page.number);
     else rows.push({ numbers: [page.number], text, ...(group && { group }) });
+  };
+
+  /** The words that go in a plate are of no other. */
+  const plateOf = (data: Uint8Array, { page, box, words, caption, without }: Pick<Plate, "page" | "box" | "words" | "caption"> & Pick<Ready, "without">): Plate => {
+    for (const index of [...words, ...caption]) taken.add(index);
+    return { image: { ...pictureFile(count + plates.length + 1, data), ...(words.length && { hasWords: true }) }, page, box, isFull: false, isImageOnly: without === "all-but-images", caption, words };
   };
 
   /** A picture over two pages as one, where a model chose it on both and it can be cut out of each alike. */
@@ -258,9 +272,20 @@ export async function cutPlates(book: IdmlBook, pdf: PdfSource, processor: Image
     if (!data) return null;
     if (size) low.push({ numbers: pieces.map(({ number }) => number), text: size });
     own.forEach(({ both }, i) => both && mixed.push({ number: pieces[i]!.number, both }));
-    for (const index of [...words, ...caption]) taken.add(index);
     const page = Math.min(...graphic.pages);
-    return { image: { ...pictureFile(count + plates.length + 1, data), ...(words.length && { hasWords: true }) }, page, box: boxOn(layout, graphic, page), isFull: false, isImageOnly: without === "all-but-images", caption, words };
+    return plateOf(data, { page, box: boxOn(layout, graphic, page), words, caption, without });
+  };
+
+  /** What one page has of a picture over two, where the two cannot be put together. */
+  const halfOf = async (id: string, { number, box, words, caption, without, both }: Ready): Promise<Plate | null> => {
+    const page = layout.graphics.find((one) => one.id === id)?.pages.find((on) => print[on + match.offset]?.number === number);
+    if (page === undefined || [...words, ...caption].some((index) => taken.has(index))) return null;
+    const { data, low: size } = await cut(number, box, without, words.length ? "labelled" : "picture");
+    if (!data) return null;
+    if (size) low.push({ numbers: [number], text: size });
+    if (both) mixed.push({ number, both });
+    const { left, top } = print[page + match.offset]!;
+    return plateOf(data, { page, box: shifted(box, -left, -top), words, caption, without });
   };
 
   const asked = new Set(same.map(({ page }) => page.number));
@@ -285,7 +310,7 @@ export async function cutPlates(book: IdmlBook, pdf: PdfSource, processor: Image
   const queue = [...same];
   for (const { page: offered, reply, isRefused } of queue) {
     const { number } = offered;
-    const shown = [...(known.tables ?? []).map((one) => printedAt(book, one)), ...(known.whole ?? [])].filter((one) => one.number === number);
+    const shown = shownOn(number);
     // All that is drawn about a picture with names was joined to it, so what is larger is only its ground. A table may be within a picture.
     const labelled = (known.tables ?? []).filter(({ isTable }) => !isTable).map((one) => printedAt(book, one)).filter((one) => one.number === number);
     const candidates = offered.candidates.map((one) => (isWithin({ number, box: one.box }, shown) ? { ...one, isTaken: true } : one));
@@ -727,6 +752,7 @@ export async function cutPlates(book: IdmlBook, pdf: PdfSource, processor: Image
       if (one.parts.some((id) => rescued.has(id)) && one.parts.every(isShown)) continue;
       if (reason !== "taken" || !parts.length || !parts.every(({ id }) => isShown(id))) doubt(reason, one.parts);
     }
+    for (const one of ready.keys()) noteKept(offered, one.parts);
     // They go in as the reply reads them, whichever was cut out first.
     for (const cutOut of result.judged.flatMap((one) => ready.get(one) ?? [])) {
       const plate = cutOut(count + plates.length + 1);
@@ -760,7 +786,16 @@ export async function cutPlates(book: IdmlBook, pdf: PdfSource, processor: Image
     if (plate) {
       plates.push(plate);
       kept.push(parts[0]!.page.number);
-    } else for (const { page, ids, found } of parts) if (settled.has(page.number)) note(unsure, page, ids, WHY[typeof found === "string" ? found : "cut"]);
+      for (const { page, ids } of parts) noteKept(page, ids);
+    } else for (const { page, ids, found } of parts) {
+      // Half of it is better than none.
+      const half = typeof found === "string" ? null : await halfOf(id, found);
+      if (half) {
+        plates.push(half);
+        kept.push(page.number);
+        noteKept(page, ids);
+      } else if (settled.has(page.number)) note(unsure, page, ids, WHY[typeof found === "string" ? found : "cut"]);
+    }
   }
 
   const report: ReportItem[] = [];
@@ -775,7 +810,7 @@ export async function cutPlates(book: IdmlBook, pdf: PdfSource, processor: Image
   };
   const counted = (list: number[]): Row[] => pagesOf(list).map((number) => ({ numbers: [number], text: `${list.filter((one) => one === number).length} 張` }));
   add("yellow", "pictures-judged", `有 ${kept.length} 張圖片由 AI 判斷後放入 EPUB，請核對圖片、圖說和位置`, counted(kept));
-  add("yellow", "pictures-overruled", `有 ${overruled.length} 張圖片 AI 認為是裝飾或沒有把握，但看來是相片或有圖說，所以仍放入 EPUB，請核對；如不需要，請自行刪去`, overruled);
+  add("yellow", "pictures-overruled", `有 ${overruled.length} 張圖片 AI 認為是裝飾或沒有把握，但看來是相片、有圖說或標籤，或是跨頁圖的一半，所以仍放入 EPUB，請核對；如不需要，請自行刪去`, overruled);
   add("yellow", "pictures-alike", `有 ${differing.length} 幅圖在多頁重複出現，AI 在各頁的判斷不同，已統一處理，請核對`, differing.map(({ shown, isKept }) => ({ numbers: shown.map(({ page }) => page.number), text: isKept || keptAfterAll.has(shown) ? "全部當作圖片" : "全部當作裝飾" })));
   add("yellow", "pictures-outside", `有 ${papers.length} 頁在正文之前或版權頁之後，整頁幾乎是單一顏色而沒有文字，應是襯紙，沒有放入 EPUB；如需要，請自行補圖`, papers);
   add("green", "pictures-pale", `有 ${pale.length} 幅淡色的圖印在沒有正文的頁，應是襯底，沒有放入 EPUB；如需要，請自行補圖`, pale);

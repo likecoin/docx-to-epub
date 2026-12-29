@@ -520,6 +520,11 @@ describe("what is set in by other means", () => {
     expect(classOf(short, "紅色類")).toContain("h-indent-3em");
   });
 
+  it("is so as a whole where the sign for it comes before any word", async () => {
+    const made = await make([[LONG], [`<Content><?ACE 7?></Content><Content>${LONG}</Content>`, 'FirstLineIndent="20"'], [LONG]], { print: [[40, 80, LONG], [60, 200, LONG.slice(0, 20)], [60, 216, LONG.slice(20)], [40, 400, LONG]] });
+    expect(made.html).toContain('<p class="m-left-010per indent-0');
+  });
+
   it("is so as a whole where it is of one line, but only its first line where it goes on", async () => {
     const [one, more] = ["木橋和鐘聲", LONG];
     const made = await make([[LONG], [one, 'FirstLineIndent="33"'], [more, 'FirstLineIndent="33"'], [LONG]], { print: [[40, 80, LONG], [73, 120, one], [73, 160, more.slice(0, 20)], [40, 176, more.slice(20)], [40, 300, LONG]] });

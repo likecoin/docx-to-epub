@@ -2,7 +2,7 @@ import type { ReportItem } from "../types.js";
 import { append, mainOf, pagesOf } from "./lists.js";
 import { readable } from "./colours.js";
 import type { BookPara, IdmlBook } from "./read.js";
-import { textOf } from "./stories.js";
+import { numberOfPara, pageName, textOf } from "./stories.js";
 import type { BookBoxes } from "./boxes.js";
 import { tablesOf } from "./tables.js";
 
@@ -39,24 +39,25 @@ export function unkeptItems(book: Pick<IdmlBook, "paragraphs" | "contents" | "pr
   const found = new Map<string, number[]>();
   const bodyFont = mainFont(text);
   const tell = (what: string, page: number): void => append(found, what, numberOf(page));
+  const tellOf = (what: string, para: BookPara): void => append(found, what, numberOfPara(para, numberOf) ?? 0);
   for (const page of boxes.pages) if (!boxes.made.some((own) => own.some((para) => para.page === page))) tell("有底色、框線或上下線的方框", page);
   for (const para of text) {
     const { rules, isShaded } = para.look;
-    if (isShaded) tell("段落底色", para.page);
-    if (rules.above || rules.below || (rules.right && !rules.left)) tell("段落的上下線或右邊線", para.page);
-    for (const font of para.oddFonts?.keys() ?? []) if (font !== bodyFont) tell(`字體「${font}」（EPUB 用一般字體）`, para.page);
-    if (para.colours?.some((colour) => isColour(colour) && colour !== usual.colour)) tell("有顏色的文字（EPUB 一律用深色字）", para.page);
+    if (isShaded) tellOf("段落底色", para);
+    if (rules.above || rules.below || (rules.right && !rules.left)) tellOf("段落的上下線或右邊線", para);
+    for (const font of para.oddFonts?.keys() ?? []) if (font !== bodyFont) tellOf(`字體「${font}」（EPUB 用一般字體）`, para);
+    if (para.colours?.some((colour) => isColour(colour) && colour !== usual.colour)) tellOf("有顏色的文字（EPUB 一律用深色字）", para);
   }
   for (const { page } of tablesOf(text).flat()) tell("表格或分欄的文字（欄與欄之間只有空格）", page);
   paragraphs.forEach((para, index) => {
-    if (isTitle(index) && !contents.has(index) && para.colours?.some(isColour) && !titleColour(para, book)) tell("標題的顏色（太淺或多於一種，EPUB 用深色字）", para.page);
+    if (isTitle(index) && !contents.has(index) && para.colours?.some(isColour) && !titleColour(para, book)) tellOf("標題的顏色（太淺或多於一種，EPUB 用深色字）", para);
   });
   // Once is enough for what the whole book has.
-  if (isColour(usual.colour) && text.length) tell("整本書正文的顏色（EPUB 一律用深色字），由這頁起", text[0]!.page);
+  if (isColour(usual.colour) && text.length) tell("整本書正文的顏色（EPUB 一律用深色字），由這頁起", text.find((para) => !para.isPageUnsure)?.page ?? text[0]!.page);
   if (!found.size) return [];
-  const lines = [...found].flatMap(([what, all]) => {
+  const lines = [...found].map(([what, all]) => {
     const pages = pagesOf(all.filter(Boolean));
-    return pages.length ? [`${what}：PDF 第 ${pages.join("、")} 頁`] : [];
+    return `${what}：${pages.length ? `PDF 第 ${pages.join("、")} 頁` : pageName(null)}`;
   });
   return [{
     level: "yellow", code: "format-not-kept", message: "有些印刷格式沒有放入 EPUB，文字沒有遺漏，請按頁碼核對是否影響閱讀",

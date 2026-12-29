@@ -481,12 +481,12 @@ describe("a book from InDesign", () => {
   it("draws a page once for all the pictures cut out of it at one scale", async () => {
     const boxes: [number, number, number, number][] = [[40, 200, 140, 300], [200, 200, 300, 300]];
     const pdf = fakePdf(PRINT, { images: { 1: boxes.map((box) => ({ box, size: [400, 400] as [number, number] })) } });
-    const drawn: number[] = [];
+    const drawn: string[] = [];
     const render = pdf.render.bind(pdf);
-    pdf.render = (number, scale) => { drawn.push(number); return render(number, scale); };
+    pdf.render = (number, scale) => { drawn.push(`${number}|${scale}`); return render(number, scale); };
     const { built } = await make(book({ items: boxes.map((box, i) => ({ page: 0, box, file: `${i}.jpg`, id: `p${i}` })) }), pdf, undefined, { hasTextOpeners: true });
     expect(built.counts.pictures).toBe(2);
-    expect(drawn).toEqual([1]);
+    expect(new Set(drawn).size).toBe(drawn.length);
   });
 
   it("cuts the pictures of a book once however often it is built, and again where that failed", async () => {
@@ -560,7 +560,7 @@ describe("a book from InDesign", () => {
     expect(made.codes).not.toContain("conservation-failed");
     // One alone may be anything, and a numbered list keeps its numbers.
     const one = await make(book({ body: entry("第一章", "alpha") + entry("", "beta") }), fakePdf(PRINT));
-    expect(item(one, "label-with-text")).toMatchObject({ level: "yellow", detail: "PDF 第 1 頁：第一章 alpha\u3000譯名", pages: [1] });
+    expect(item(one, "label-with-text")).toMatchObject({ level: "yellow", detail: "頁碼未能確定：第一章 alpha\u3000譯名", pages: [] });
     const list = await make(book({ body: ["1.", "2.", "3."].map((n) => entry(n, "alpha") + entry("", "beta")).join("") }), fakePdf(PRINT));
     expect(list.read.infos).toHaveLength(6);
     expect(list.codes).not.toContain("label-with-text");
@@ -702,6 +702,37 @@ describe("a book from InDesign", () => {
         return { ...page, items: lines.map((str, i) => ({ str, dir: "ttb", transform: [10, 0, 0, 10, 340 - i * 20, 520], width: 10, height: str.length * 10 })).reverse().concat([..."鐘聲與山谷"].map((str, i) => ({ str, dir: "ltr", transform: [12, 0, 0, 12, 260 + i * 20, 500], width: 12, height: 12 }))) };
       } };
       expect(item(await make(spec, down), "imprint-differs")!.detail).toBe("只在 INDD，已保留：「通訊地址 燈塔街四號」\n只在 PDF，沒有放入：「發行 鐘聲文化 20 號」");
+    });
+
+    it("reads the figures that stand upright one by one in a line set down the page", async () => {
+      const { spec } = at(3, [...IMPRINT, "初版二刷 2026年10月", "統一編號 978—62—7"]);
+      const printed = (year: string) => {
+        const { pdf } = at(3, []);
+        const down = (str: string, x: number, y: number) => ({ str, dir: "ttb", transform: [10, 0, 0, 10, x, y], width: 10, height: str.length * 10 });
+        const upright = (text: string, x: number, y: number) => [...text].map((str, i) => ({ str, dir: "ltr", transform: [10, 0, 0, 10, x - 2.5, y - 10 - i * 11], width: 5, height: 10 }));
+        const dash = (x: number, y: number) => ({ str: "―", dir: "ltr", transform: [0, -10, 10, 0, x - 3, y], width: 10, height: 10 });
+        const items = [
+          ...IMPRINT.map((line, i) => down(line, 340 - i * 20, 520)),
+          down("初版二刷", 200, 520), ...upright(year, 200, 470), down("年", 200, 425), ...upright("10", 200, 414), down("月", 200, 391),
+          down("統一編號", 180, 520), ...upright("978", 180, 465), dash(180, 431), ...upright("62", 180, 420), dash(180, 397), ...upright("7", 180, 386),
+        ];
+        return { ...pdf, page: async (number: number) => ({ ...(await pdf.page(number)), ...(number === 4 && { items }) }) } as PdfSource;
+      };
+      expect((await make(spec, printed("2026"))).codes).not.toContain("imprint-differs");
+      expect(item(await make(spec, printed("2025")), "imprint-differs")!.detail).toBe("兩邊不同：INDD「初版二刷 2026年10月」，PDF「初版二刷 2025 年 10 月」");
+    });
+
+    it("leaves lines set across under one set down as they are", async () => {
+      const { spec } = at(3, [...IMPRINT, "山谷小記", "作者", "出版", "發行", "12345678"]);
+      const { pdf } = at(3, []);
+      const across = (text: string, x: number, y: number, step: number) => [...text].map((str, i) => ({ str, dir: "ltr", transform: [10, 0, 0, 10, x + i * step, y], width: Math.min(step, 10), height: 10 }));
+      const items = [
+        ...[...IMPRINT, "山谷小記"].map((str, i) => ({ str, dir: "ttb", transform: [10, 0, 0, 10, 340 - i * 20, 520], width: 10, height: str.length * 10 })),
+        ...["作者", "出版", "發行"].flatMap((text, i) => across(text, 335 - IMPRINT.length * 20, 468 - i * 14, 14)),
+        ...across("12345678", 335, 520 - IMPRINT[0]!.length * 10 - 12, 4.7),
+      ];
+      const made = await make(spec, { ...pdf, page: async (number) => ({ ...(await pdf.page(number)), ...(number === 4 && { items }) }) } as PdfSource);
+      expect(item(made, "imprint-differs")?.detail ?? "").not.toMatch(/出版|發行/);
     });
 
     it("has the sign © that the file has no code for, and none of the letters in no colour", async () => {
@@ -1055,6 +1086,15 @@ describe("checkIdml", () => {
       const opening = `<ParagraphStyleRange AppliedParagraphStyle="ParagraphStyle/body"><CharacterStyleRange ParagraphBreakType="NextPage"><Br/></CharacterStyleRange></ParagraphStyleRange>${para("")}`;
       const { read } = await of([para(LINES[0]!), opening, para("一"), para(LINES[1]!)].join(""));
       expect(read.infos.map(({ text, pageBreakBefore }) => [text, pageBreakBefore]).slice(1, 3)).toEqual([["一", true], [LINES[1], false]]);
+    });
+
+    it("gives no page for what print has no words of, but the title over it", async () => {
+      const lost = "漁夫收起了網—燈塔亮了。";
+      const body = [para("第一章　山谷", { style: "title", size: 20 }), para(LINES[0]!), para("第二章　鐘聲", { style: "title", size: 20 }), para(lost), para("第三章　細雨", { style: "title", size: 20 }), para(LINES[3]!)].join("");
+      const { read } = await make(book({ body }), fakePdf([[[40, 80, "第一章　山谷"], [40, 110, LINES[0]!]], [], [[40, 80, "第三章　細雨"], [40, 110, LINES[3]!]]]));
+      const told = (code: string) => read.report.find((one) => one.code === code);
+      expect(told("dashes-unsure")).toMatchObject({ detail: expect.stringMatching(/^〈第二章　鐘聲〉：漁夫/), pages: [] });
+      expect(told("pdf-unproved")).toMatchObject({ detail: expect.stringContaining("頁碼未能確定「漁夫"), pages: [] });
     });
 
     it("tells of a picture anchored alone, in the running text or in a frame of its own", async () => {

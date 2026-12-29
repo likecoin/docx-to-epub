@@ -1,6 +1,6 @@
 import { PICTURE_TEXT_MAX, parsePictureResponse, type PictureItem, type PictureKind } from "../rules/pictures.js";
 import type { PageCandidates } from "./candidates.js";
-import { areaOf, around, overlap } from "./layout.js";
+import { gapOf, areaOf, around, overlap } from "./layout.js";
 import type { Box } from "./types.js";
 
 /** A picture to cut out of the page, settled from what the model says. */
@@ -121,10 +121,9 @@ const WITHIN = 0.8;
 
 /** Those of `caption` that stand no nearer to any other of `all` than to `own`. */
 export function captionsOf(own: Box, all: { box: Box }[], caption: string[], candidates: PageCandidates["candidates"]): string[] {
-  const gap = (a: Box, b: Box): number => Math.hypot(Math.max(0, a.x0 - b.x1, b.x0 - a.x1), Math.max(0, a.y0 - b.y1, b.y0 - a.y1));
   return caption.filter((id) => {
     const text = candidates.find((one) => one.id === id)!.box;
-    return all.every((one) => gap(own, text) <= gap(one.box, text));
+    return all.every((one) => gapOf(own, text) <= gapOf(one.box, text));
   });
 }
 

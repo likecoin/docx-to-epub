@@ -6,7 +6,7 @@ import { append, pagesOf } from "./lists.js";
 import { unmarked } from "./marks.js";
 import { lettersOf } from "./print.js";
 import type { BookPara } from "./read.js";
-import { excerptOn, isRun, joined, ornamentSize, replaced, runsBefore, runsOf, textOf } from "./stories.js";
+import { numberOfPara, excerptOn, isRun, joined, ornamentSize, replaced, runsBefore, runsOf, textOf } from "./stories.js";
 import type { Inline, LeftOut, StoryPara, TypedNote } from "./types.js";
 
 /** Notes are set this much smaller than the text. */
@@ -501,7 +501,7 @@ export function linkTypedNotes(paragraphs: BookPara[], notes: Map<string, StoryP
     if (para.table === null && para.inlines.some((one) => isRun(one) && (one.isLifted || one.isSmall))) para.inlines = joined(para.inlines.map((one) => (isRun(one) && (one.isLifted || one.isSmall) ? { ...one, isLifted: undefined, isSmall: undefined } : one)));
   }
 
-  const pages = (list: Note[]): number[] => pagesOf(list.flatMap(({ page }) => numberOf(page) ?? []));
+  const pages = (list: Note[]): number[] => pagesOf(list.flatMap(({ page, paragraphs: [first] }) => (first && "isPageUnsure" in first ? [] : numberOf(page) ?? [])));
   const report: ReportItem[] = [];
   if (pairs.length) report.push({ level: "green", code: "typed-notes-linked", message: `已把 ${pairs.length} 條手打註釋轉成 EPUB 註腳`, pages: pages([...linked]) });
   const drawn = pairs.flatMap(({ mark }) => (mark.shapes ? [mark] : [])).sort((a, b) => a.page - b.page || a.n - b.n);
@@ -523,14 +523,14 @@ export function linkTypedNotes(paragraphs: BookPara[], notes: Map<string, StoryP
   if (unlinked.length) {
     report.push({
       level: "yellow", code: "note-marks-unlinked", message: `正文有 ${unlinked.length} 個像註號的小數字，未能認出所屬的註釋，已照樣縮小，但沒有連結，請核對`,
-      detail: [...shownSmall].map((para) => excerptOn(numberOf(para.page), para)).join("\n"), pages: pagesOf(unlinked.flatMap(({ para }) => numberOf(para.page) ?? [])),
+      detail: [...shownSmall].map((para) => excerptOn(numberOf(para.page), para)).join("\n"), pages: pagesOf(unlinked.flatMap(({ para }) => numberOfPara(para, numberOf) ?? [])),
     });
   }
   const after = lists.flatMap(({ rest: [first] }) => (first ? [first] : []));
   if (after.length) {
     report.push({
       level: "yellow", code: "typed-notes-after", message: `有 ${after.length} 處章末註釋之後還有文字，未能確定是否屬於最後一條註釋，已留在正文，請核對`,
-      detail: after.map((para) => excerptOn(numberOf(para.page), para)).join("\n"), pages: pagesOf(after.flatMap(({ page }) => numberOf(page) ?? [])),
+      detail: after.map((para) => excerptOn(numberOf(para.page), para)).join("\n"), pages: pagesOf(after.flatMap((para) => numberOfPara(para, numberOf) ?? [])),
     });
   }
   return { leftOut, report, typedNotes, numbers, titles, bodies };
