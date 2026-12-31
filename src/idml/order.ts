@@ -166,7 +166,35 @@ export function inReadingOrder(all: Placed[], print: PrintedPage[], isVertical: 
     }
     order.push(...sorted(rest));
   }
-  return { order, isUnsure };
+  return { order: isVertical ? countedOn(order) : order, isUnsure };
+}
+
+/** The number that a line begins with. */
+const COUNTED = /^\s*(\d{1,3})(?!\d)/;
+/** Fewer numbers may only happen to go on from others. */
+const COUNTED_MIN = 3;
+/** The title of a list is nearer over it than this, in lines. */
+const HEAD_LINES = 3;
+
+/** Puts a list that goes on in a second frame beside the first after that, as its numbers do, whichever side it stands on. */
+function countedOn(order: Placed[]): Placed[] {
+  const lists = order.flatMap((one) => {
+    const numbers = isWords(one) ? one.paragraphs.flatMap((para) => COUNTED.exec(textOf(para))?.[1] ?? []).map(Number) : [];
+    return numbers.length >= COUNTED_MIN && numbers.every((number, i) => !i || number > numbers[i - 1]!) ? [{ one, from: numbers[0]!, to: numbers.at(-1)! }] : [];
+  });
+  const isBeside = ({ box: a }: Placed, { box: b }: Placed): boolean => Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0) > BESIDE * Math.min(a.y1 - a.y0, b.y1 - b.y0);
+  let out = order;
+  for (const { one, from } of lists.sort((a, b) => a.from - b.from)) {
+    const before = lists.filter((other) => other.to === from - 1 && isBeside(other.one, one));
+    if (before.length !== 1 || out.indexOf(before[0]!.one) < out.indexOf(one)) continue;
+    // Its title goes with it.
+    const over = out[out.indexOf(one) - 1];
+    const isTitle = !!over && isHead(over) && over.box.y1 <= one.box.y0 + TOUCH && one.box.y0 - over.box.y1 < HEAD_LINES * (one.paragraphs[0]!.size ?? 0) && Math.min(over.box.x1, one.box.x1) > Math.max(over.box.x0, one.box.x0);
+    const own = isTitle ? [over, one] : [one];
+    out = out.filter((other) => !own.includes(other));
+    out.splice(out.indexOf(before[0]!.one) + 1, 0, ...own);
+  }
+  return out;
 }
 
 /** Several paragraphs as one, their words kept apart. */

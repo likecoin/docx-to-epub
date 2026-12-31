@@ -69,18 +69,36 @@ export const typed = (inlines: Inline[]): Inline[] => inlines.filter((one) => on
 /** Two digits of a number stand no further apart, in letters, though those of a run are only shared out evenly. */
 const NEXT = 1.5;
 
+/** The figures a number is written in, one after another. */
+const FIGURES = [/\d/, /[〇零一二三四五六七八九十百]/];
+
 /** Whether print has a number right before a place, and not only the end of a longer one. */
 function isBefore({ letters, x, y }: PrintedPage, at: number, number: string, size: number): boolean {
   const from = at - number.length;
   if (from < 0 || letters.slice(from, at) !== number) return false;
-  // Another digit on the line above is of something else.
+  // Another figure on the line above is of something else.
   const isNear = from > 0 && Math.abs(x[from - 1]! - x[from]!) <= NEXT * size && Math.abs(y[from - 1]! - y[from]!) <= size / 2;
   const isNearUpright = from > 0 && Math.abs(y[from - 1]! - y[from]!) <= NEXT * size && Math.abs(x[from - 1]! - x[from]!) <= size / 2;
-  return !(/^\d/.test(number) && /\d/.test(letters[from - 1] ?? "") && (isNear || isNearUpright));
+  return !(FIGURES.some((figure) => figure.test(number[0]!) && figure.test(letters[from - 1] ?? "")) && (isNear || isNearUpright));
 }
 
-/** Writes a paragraph's number into its text, and moves its place to where print has the number, if it has. */
+/** A number print has in Chinese stands no further before the text than this, in letters. */
+const AHEAD = 4;
+/** A paragraph's number in Chinese, where print has that right before the text on its line in place of the digits the file counts by. */
+function inChinese({ number, place, size }: BookPara, print: PrintedPage[]): string | undefined {
+  const digits = /\d+/.exec(number!)?.[0];
+  if (!digits || !place) return undefined;
+  const [page, letter] = [print[place.page]!, size || 10];
+  const own = numberText(Number(digits), "chineseCounting");
+  if (!own || !isBefore(page, place.at, own, letter)) return undefined;
+  const from = place.at - own.length;
+  const [across, up] = [Math.abs(page.x[from]! - page.x[place.at]!), Math.abs(page.y[from]! - page.y[place.at]!)];
+  return Math.min(across, up) <= letter / 2 && Math.max(across, up) <= (AHEAD + own.length) * letter ? number!.replace(digits, own) : undefined;
+}
+
+/** Writes a paragraph's number into its text, as print writes it, and moves its place to where print has the number, if it has. */
 function writeNumber(para: BookPara, print: PrintedPage[]): boolean {
+  para.number = inChinese(para, print) ?? para.number;
   const letters = lettersOf(para.number!);
   para.inlines = withMark(para);
   const { place, size } = para;

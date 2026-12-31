@@ -9,7 +9,7 @@ import { lettersAndUnnamed, UNNAMED } from "./unnamed.js";
 const NUMBER = /ISBN|國際(?:標準)?書號|国际(?:标准)?书号/i;
 /** Whether a line says something, though its letters are set apart, as I Ｓ Ｂ Ｎ is ISBN. */
 const says = (sign: RegExp, line: string): boolean => sign.test(line) || sign.test(unspaced(line));
-const linesOf = (own: BookPara[]): string[] => own.flatMap((para) => textOf(para).split("\n")).map((line) => line.trim()).filter(Boolean);
+const linesOf = (own: ImprintPara[]): string[] => own.flatMap((para) => textOf(para).split("\n")).map((line) => line.trim()).filter(Boolean);
 const SIGNS = [
   /版權所有|版权所有|著作權所有|翻印必究|all rights reserved|©|copyright\s*\(c\)/i,
   /^(?:出版日期|出版及印刷日期|初版|再版|版次|[一二三四五六七八九十\d]+版)|(?:first|second|third) (?:edition|published|printing)|published in/i,
@@ -19,6 +19,9 @@ const SIGNS = [
 const SURE = 3;
 /** An imprint is short; a page of text that names a few books is not one. */
 const CHARS = 2500;
+
+/** What tells whether a paragraph is of an imprint. */
+export type ImprintPara = Pick<BookPara, "page" | "opensPage" | "story" | "size" | "inlines">;
 
 export interface Imprint {
   /** The paragraphs of the page that is the imprint, null when there is none or no telling. */
@@ -43,13 +46,13 @@ const CREDIT = /^\s*(?:封\s*面|封\s*底|書\s*衣|書\s*名\s*題\s*字|題\s
 const CREDIT_LINES = 10;
 const CREDIT_CHARS = 40;
 /** Whether a page has nothing but such names. */
-function areCredits(own: BookPara[]): boolean {
+function areCredits(own: ImprintPara[]): boolean {
   const lines = linesOf(own).filter((line) => HAS_LETTERS.test(line));
   return lines.length > 0 && lines.length <= CREDIT_LINES && lines.every((line) => line.length <= CREDIT_CHARS && !/[。！？]/.test(line)) && lines.filter((line) => CREDIT.test(line)).length * 2 >= lines.length;
 }
 
 /** Whether the paragraphs of a page beside an imprint go on with it, null where there is no telling. */
-function goesOn(own: BookPara[], imprint: BookPara[]): boolean | null {
+function goesOn(own: ImprintPara[], imprint: ImprintPara[]): boolean | null {
   const lines = linesOf(own).filter((line) => HAS_LETTERS.test(line));
   if (!lines.length || lines.join("").length > CHARS || lines.some((line) => says(OTHER, line))) return false;
   const said = lines.filter((line) => says(GOES_ON, line)).length;
@@ -65,7 +68,7 @@ function goesOn(own: BookPara[], imprint: BookPara[]): boolean | null {
  * Finds the page with the book's imprint: a page of its own that has its number, and most of what else an imprint says.
  * A page beside it that has a title or is in the contents, by `isTaken`, is no part of it for sure.
  */
-export function findImprint(paragraphs: BookPara[], isTaken: (index: number) => boolean = () => false): Imprint {
+export function findImprint(paragraphs: ImprintPara[], isTaken: (index: number) => boolean = () => false): Imprint {
   const pages = new Map<number, number[]>();
   paragraphs.forEach(({ page }, index) => append(pages, page, index));
   const sure: number[] = [];
@@ -95,10 +98,10 @@ export function findImprint(paragraphs: BookPara[], isTaken: (index: number) => 
 }
 
 /** The paragraphs of a book's imprint, none when that is not certain. */
-export const imprintOf = ({ paragraphs }: { paragraphs: BookPara[] }): Set<number> => findImprint(paragraphs).own ?? new Set();
+export const imprintOf = ({ paragraphs }: { paragraphs: ImprintPara[] }): Set<number> => findImprint(paragraphs).own ?? new Set();
 
 /** The pages it is on. */
-export const imprintPagesOf = (book: { paragraphs: BookPara[] }): Set<number> => new Set([...imprintOf(book)].map((index) => book.paragraphs[index]!.page));
+export const imprintPagesOf = (book: { paragraphs: ImprintPara[] }): Set<number> => new Set([...imprintOf(book)].map((index) => book.paragraphs[index]!.page));
 
 /** What an imprint calls the book, whoever wrote it and its publisher, by the words before each on its line. */
 export interface Named {
@@ -223,7 +226,7 @@ const shortNames = (line: string): string => namesOn(line).map(({ name, before }
 const everyName = (line: string): string[] => [line, shortNames(line), ...namesOn(line).flatMap(({ name }) => [name, shortName(name)])];
 
 /** What a book is called, by whom and from where, as its imprint has them, none of what it does not say or says in two ways. */
-export function namedIn(book: { paragraphs: BookPara[] }): Named {
+export function namedIn(book: { paragraphs: ImprintPara[] }): Named {
   const rows = [...imprintOf(book)].flatMap((index) => textOf(book.paragraphs[index]!).split("\n").map((text): Line => ({ text, size: book.paragraphs[index]!.size ?? 0 }))).filter(({ text }) => text.trim());
   const lines = rows.map(({ text }) => text);
   const said = (sign: RegExp): string[] => [...new Set(lines.flatMap((line) => sign.exec(line)?.[1]?.trim() ?? []))];

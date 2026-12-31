@@ -1,6 +1,6 @@
 import type { PdfPictures, Raster } from "../tables/pdf.js";
 import type { ReportItem } from "../types.js";
-import { areaOf, around, boxOn, clipped, fromPdf, likeness, overlap, shifted, type Layout } from "./layout.js";
+import { areaOf, around, boxOn, clipped, fromPdf, gapOf, likeness, overlap, shifted, type Layout } from "./layout.js";
 import type { Drawn } from "./lettering.js";
 import { append, pagesOf } from "./lists.js";
 import { lettersOf, usualSize, type Place, type PrintedPage } from "./print.js";
@@ -334,17 +334,40 @@ export function byCaption(graphic: Graphic, layout: Layout, framesOn: (page: num
 export function captionOf<T extends { box: Box; paragraphs: StoryPara[] }>(picture: Box, frames: T[]): T | null {
   let best: { frame: T; gap: number } | null = null;
   for (const frame of frames) {
-    const { box } = frame;
-    if (!isShort(frame)) continue;
-    const across = Math.min(picture.x1, box.x1) - Math.max(picture.x0, box.x0);
-    const down = Math.min(picture.y1, box.y1) - Math.max(picture.y0, box.y0);
-    const isBelow = across > 0.5 * Math.min(box.x1 - box.x0, picture.x1 - picture.x0) && box.y0 >= picture.y0 + (picture.y1 - picture.y0) / 2;
-    const isBeside = down > 0.5 * Math.min(box.y1 - box.y0, picture.y1 - picture.y0);
-    const gap = isBelow ? Math.max(0, -down) : Math.max(0, -across) + BESIDE;
-    if (!isBelow && !isBeside) continue;
-    if (gap <= CAPTION_GAP && (!best || gap < best.gap)) best = { frame, gap };
+    const gap = isShort(frame) ? gapUnder(picture, frame.box) : null;
+    if (gap !== null && (!best || gap < best.gap)) best = { frame, gap };
   }
   return best?.frame ?? null;
+}
+
+/** How far under or beside a picture a caption is, null where it is too far from it to be its own. */
+export function gapUnder(picture: Box, box: Box): number | null {
+  const across = Math.min(picture.x1, box.x1) - Math.max(picture.x0, box.x0);
+  const down = Math.min(picture.y1, box.y1) - Math.max(picture.y0, box.y0);
+  const isBelow = across > 0.5 * Math.min(box.x1 - box.x0, picture.x1 - picture.x0) && box.y0 >= picture.y0 + (picture.y1 - picture.y0) / 2;
+  const isBeside = down > 0.5 * Math.min(box.y1 - box.y0, picture.y1 - picture.y0);
+  const gap = isBelow ? Math.max(0, -down) : Math.max(0, -across) + BESIDE;
+  return (isBelow || isBeside) && gap <= CAPTION_GAP ? gap : null;
+}
+
+/** Pictures no further apart than this, in points, are set as one, which a caption under one of them is of. */
+export const ADJOINING = 12;
+/** The sides of two pictures that are set as a pair differ by no more than this share of them. */
+const PAIRED = 0.2;
+
+const isNear = (a: number, b: number, whole = Math.max(a, b)): boolean => Math.abs(a - b) <= PAIRED * whole;
+
+/** Whether two pictures are about as large. */
+export function areAlike(one: Box, other: Box): boolean {
+  return isNear(one.x1 - one.x0, other.x1 - other.x0) && isNear(one.y1 - one.y0, other.y1 - other.y0);
+}
+
+/** Whether two pictures are a pair: as large, and right beside or under each other. */
+export function arePaired(one: Box, other: Box): boolean {
+  const [width, height] = [Math.max(one.x1 - one.x0, other.x1 - other.x0), Math.max(one.y1 - one.y0, other.y1 - other.y0)];
+  const isAcross = isNear(one.x0, other.x0, width) && isNear(one.x1, other.x1, width);
+  const isDown = isNear(one.y0, other.y0, height) && isNear(one.y1, other.y1, height);
+  return isAcross !== isDown && areAlike(one, other) && gapOf(one, other) <= ADJOINING;
 }
 
 /** A caption that names several pictures from one side to the other. */
@@ -354,6 +377,35 @@ const ALONG = /([左右])\s*[至到往]\s*([左右])/;
 export function wayOf(caption: string): "right" | "left" | null {
   const [, from, to] = ALONG.exec(caption) ?? [];
   return !from || from === to ? null : from === "左" ? "right" : "left";
+}
+
+/** What a caption says that is of several pictures. */
+const OF_SEVERAL = [
+  // 上｜, 上為 and 上方 begin what is said of one, where 牆上是 and 江面上方 are but words.
+  /(?:^|[\s\p{P}\p{S}])[上下左右中前後后]{1,2}[頁页]?\s*[｜|︱:：]/u,
+  /(?:^|[\s\p{P}\p{S}])[上下左右]\s*(?:[為为是]|[邊边方面])/u,
+  /(?:^|[\s\p{P}\p{S}]|[由從从自])[左右上下]起/u,
+  /[上下左右]{1,2}[圖图]|[兩两二三四五六七八九十幾几各][張张幅]|[（(]\s*[上下左右中]{1,2}\s*[）)]|\b(?:top|bottom|upper|lower|left|right|above|below)\b/i,
+  // 圖 3 及 4, while 圖 3-1 is the first of the third chapter.
+  /[圖图]\s*[\d一二三四五六七八九十]+(?:[.-]\d+)?\s*(?:[、,，至\-–—~～及和與与]\s*[圖图]\s*[\d一二三四五六七八九十]|[、,，至~～及和與与]\s*(?:\d{1,2}(?![\d年月日])|[一二三四五六七八九十]+(?!\p{Script=Han})))/u,
+];
+
+/** Whether a caption tells which of several pictures it speaks of. */
+export const saysSeveral = (caption: string): boolean => wayOf(caption) !== null || OF_SEVERAL.some((one) => one.test(caption.trim()));
+
+/** What stands before the words of a caption: which picture it means, or its number. */
+const LEAD = /^(?:[上下左右前後后][圖图頁页]?\s*[｜|:：]|[圖图]\s*[\d.\-－]+)\s*/;
+/** A caption that names two things and no more is at most this long, and one phrase. */
+const NAMES_MAX = 30;
+/** Words that have one of the letters for “and” in them. */
+const NO_AND = /和[平諧谐解尚服約约好風风合記记]|[共溫温飽饱總总柔緩缓調调議议講讲仁永太]和|埃及|[普涉提波觸触]及|及[時时格第]|[參参給给贈赠授]與|[參参给赠授]与|[與与][會会眾众]/g;
+/**
+ * Whether a caption is one short phrase that names two things, which may be a picture each.
+ * It goes by one book of those looked at. A longer one, or one that names them by 、 or by above and below, is not found, and a name with 和 in it that `NO_AND` lacks is taken for two.
+ */
+export function namesTwo(caption: string): boolean {
+  const said = caption.trim().replace(LEAD, "").replace(/[。．.]$/, "").replace(NO_AND, (word) => "口".repeat(word.length));
+  return said.length <= NAMES_MAX && !/[，,。；;！!？?：:]/.test(said) && /\S{2}[及與和与]\S{2}/.test(said);
 }
 
 const WHY: Record<Reason, string> = {

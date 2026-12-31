@@ -10,6 +10,11 @@ const LINE = "晨霧籠罩山谷，牧人趕着羊群走過木橋。";
 const meta = { title: "測試書", author: "作者" } as Parameters<typeof buildIdmlWith>[0]["meta"];
 const find = (built: IdmlBuildResult, code: string) => built.report.find((one) => one.code === code);
 
+type Info = Parameters<typeof suggestTitles>[0][number];
+/** The paragraphs of a book by the pages they are on, set as its text is but for what `own` says. */
+const infosOf = (lines: string[], pages: string[], own: (text: string, index: number) => Partial<Info> = () => ({})): Info[] =>
+  lines.map((text, index) => ({ index, text, styleName: "body", headingLevel: 0, fontSizePt: 10, bold: false, centered: false, inTable: false, pageBreakBefore: index > 0 && pages[index] !== pages[index - 1], ...own(text, index) }) as unknown as Info);
+
 describe("the marks around a title", () => {
   it.each([["\\一\\", ["\\", "\\"]], ["／序章／", ["／", "／"]], ["\\二/", ["\\", "/"]], ["—— 春 ——", ["——", "——"]]])("are told from %s", (text, marks) => {
     expect(titleOrnament(text)).toEqual(marks);
@@ -41,6 +46,82 @@ describe("titles of the same letters in the printed contents", () => {
   it("are each a chapter", () => {
     const got = levels(["目錄", "山林 5", "林山 7", "鐘聲 9", LINE.repeat(3), "山林", LINE.repeat(3), "林山", LINE.repeat(3), "鐘聲", LINE.repeat(3)]);
     expect([got[5], got[7], got[9]]).toEqual([1, 1, 1]);
+  });
+});
+
+describe("a chapter that the printed contents writes otherwise than its page", () => {
+  /** The titles of a book whose chapters are on pages 5, 7 and so on; `named` is what the list says of those between the first and the last. */
+  const titles = (named: string[], heads: string[][]): string[] => {
+    const all = [["第一章", "山谷的鐘聲"], ...heads, ["第三章", "渡口的燈塔"]];
+    const lines = ["目錄", "第一章 山谷的鐘聲 5", ...named, `第三章 渡口的燈塔 ${heads.length * 2 + 7}`, ...all.flatMap((own) => [...own, LINE.repeat(3)])];
+    const pages = [...Array.from({ length: named.length + 3 }, () => "1"), ...all.flatMap((own, i) => [...own, ""].map(() => String(i * 2 + 5)))];
+    const infos = infosOf(lines, pages);
+    const { contents, joined, gaps } = suggestTitles(infos, pages, null, new Set(), [], pages);
+    return titleInfos({ infos, contents, joined, gaps }).filter(({ headingLevel }) => headingLevel === 1).map(({ text }) => text);
+  };
+  const [FIRST, THIRD] = ["第一章\u3000山谷的鐘聲", "第三章\u3000渡口的燈塔"];
+  const NAMED = "第二章 林中的細雨與漁網 7";
+  it("is a title with its number, in the words of its page", () => {
+    expect(titles([NAMED], [["第二章", "林中的細雨和漁網"]])).toEqual([FIRST, "第二章\u3000林中的細雨和漁網", THIRD]);
+    expect(titles([NAMED], [["第二章 林中的細雨和漁網"]])).toEqual([FIRST, "第二章 林中的細雨和漁網", THIRD]);
+  });
+  it.each([
+    ["on another page than the list says", "第二章 林中的細雨與漁網 8", ["第二章", "林中的細雨和漁網"]],
+    ["where the list has no pages", "第二章 林中的細雨與漁網", ["第二章", "林中的細雨和漁網"]],
+    ["under another name", NAMED, ["第二章", "木橋上的牧人和羊群"]],
+    ["under another number", NAMED, ["第四章", "林中的細雨和漁網"]],
+    ["where the two differ in what counts them", "第二章 林中的細雨與漁網上 7", ["第二章", "林中的細雨與漁網下"]],
+  ])("is none %s", (_, named, head) => {
+    expect(titles([named], [head])).toEqual([FIRST, THIRD]);
+  });
+  it("is told from that of its number in another volume", () => {
+    const other = "第二章 木橋上的牧人與羊群 9";
+    expect(titles([NAMED, other], [["第二章", "林中的細雨和漁網"], ["第二章", "木橋上的牧人和羊群"]])).toEqual([FIRST, "第二章\u3000林中的細雨和漁網", "第二章\u3000木橋上的牧人和羊群", THIRD]);
+    // Neither where each has the page of the other, nor where two entries may mean one page.
+    expect(titles([NAMED, other], [["第二章", "木橋上的牧人和羊群"], ["第二章", "林中的細雨和漁網"]])).toEqual([FIRST, THIRD]);
+    expect(titles([NAMED, "第二章 林中的細雨及漁網 7"], [["第二章", "林中的細雨和漁網"]])).toEqual([FIRST, THIRD]);
+  });
+});
+
+describe("the sections that the printed contents numbers under its chapters", () => {
+  const CHAPTERS = [["第一章 山谷的鐘聲", "木橋", "漁網"], ["第二章 渡口的燈塔", "石塔", "細雨"], ["第三章 林中的牧人", "羊群", "晨霧"]];
+  const levels = (style: string, number: (chapter: number, section: number) => string): Record<string, number> => {
+    const list = CHAPTERS.flatMap(([head, ...own], i) => [`${head} ${i * 9 + 5}`, ...own.map((name, n) => `${number(i, n)}${name} ${i * 9 + 6 + n}`)]);
+    const titles = ["前言", ...CHAPTERS.flat(), "後記", "參考文獻"];
+    const lines = ["目錄", "前言 3", ...list, "後記 40", "參考文獻 42", ...titles.flatMap((text) => [text, LINE.repeat(3)])];
+    let page = 0;
+    const pages = lines.map((text, at) => String(at > list.length + 3 && titles.includes(text) ? (page += 1) : page));
+    const infos = infosOf(lines, pages, (text, index) => ({ styleName: index > list.length + 3 ? "body" : list.includes(text) && !text.startsWith("第") ? style : "entry" }));
+    const { contents } = suggestTitles(infos, pages);
+    return Object.fromEntries(infos.filter(({ index, text }) => !contents.has(index) && titles.includes(text)).map(({ text, headingLevel }) => [text, headingLevel]));
+  };
+  const flat = Object.fromEntries(["前言", ...CHAPTERS.flat(), "後記", "參考文獻"].map((text) => [text, 1]));
+  it("are a level under them, and what is before and after the chapters is not", () => {
+    expect(levels("entry under", (_, n) => `${n + 1} `)).toEqual({ ...flat, ...Object.fromEntries(CHAPTERS.flatMap(([, ...own]) => own).map((text) => [text, 2])) });
+  });
+  it("stay beside them in the same style, without numbers, or counted on through the book", () => {
+    expect(levels("entry", (_, n) => `${n + 1} `)).toEqual(flat);
+    expect(levels("entry under", () => "")).toEqual(flat);
+    expect(levels("entry under", (i, n) => `${i * 2 + n + 1} `)).toEqual(flat);
+  });
+});
+
+describe("a name on the title page that is set as the chapters are", () => {
+  const levels = (first: string, more: string[] = [], isAlike = true): number[] => {
+    const heads = ["山谷的鐘聲", "渡口的燈塔", "林中的細雨", "木橋和漁網"];
+    const lines = [first, ...more, "目錄", ...heads.map((text, i) => `${isAlike ? text : `漁火集${"甲乙丙丁"[i]!}`} ${i * 2 + 5}`), ...heads.flatMap((text) => [text, LINE.repeat(3)])];
+    let page = 0;
+    const pages = lines.map((text) => String(text === "目錄" || heads.includes(text) ? (page += 1) : page));
+    const infos = infosOf(lines, pages, (text, index) => ({ styleName: index === 0 || heads.includes(text) ? "head" : "body", fontSizePt: index === 0 || heads.includes(text) ? 15 : 10 }));
+    suggestTitles(infos, pages);
+    return infos.filter(({ text }) => text === first || heads.includes(text)).map(({ headingLevel }) => headingLevel);
+  };
+  it("is no chapter, while a title over its text is", () => {
+    expect(levels("林 溪")).toEqual([0, 1, 1, 1, 1]);
+    expect(levels("山谷", [LINE.repeat(3)])).toEqual([1, 1, 1, 1, 1]);
+    expect(levels("自序")).toEqual([1, 1, 1, 1, 1]);
+    // Nor is it where the contents has none of them.
+    expect(levels("林 溪", [], false)).toEqual([0, 1, 1, 1, 1]);
   });
 });
 

@@ -4,7 +4,7 @@ import type { ParaInfo, StructureLabel } from "../types.js";
 import { append, longestChain, mainOf } from "./lists.js";
 import { lettersOf } from "./print.js";
 import { withoutSigns } from "./signs.js";
-import { plainDigits } from "../text/letters.js";
+import { compareLetters, plainDigits } from "../text/letters.js";
 import type { PagedContents } from "./toc.js";
 
 export type Level = 1 | 2 | 3 | 4;
@@ -255,7 +255,7 @@ export function printedContents(given: ParaInfo[], pages: string[]): { paragraph
   const paragraphs = new Set<number>();
   const start = infos.findIndex(({ text }) => CONTENTS.test(text));
   if (start < 0) return { paragraphs, entries: new Map() };
-  const lines: { text: string; size: number }[] = [];
+  const lines: Line[] = [];
   let entriesLed = 0;
   /** What follows the last entry of each page. */
   const tails: number[][] = [];
@@ -299,7 +299,7 @@ export function printedContents(given: ParaInfo[], pages: string[]): { paragraph
       const listed = run.slice(0, end);
       const list = (at: number): void => {
         paragraphs.add(at);
-        for (const text of infos[at]!.text.split("\n").flatMap(entriesIn)) lines.push({ text, size: infos[at]!.fontSizePt ?? 0 });
+        for (const text of infos[at]!.text.split("\n").flatMap(entriesIn)) lines.push({ text, size: infos[at]!.fontSizePt ?? 0, style: infos[at]!.styleName });
       };
       alone.forEach((at) => paragraphs.add(at));
       // Where the list goes on over the page, so did the name of a part at the foot of the last.
@@ -333,7 +333,7 @@ export function printedContents(given: ParaInfo[], pages: string[]): { paragraph
   const isBracketed = (text: string): boolean => /^\s*[（(][^（()）]*[)）]\s*$/.test(text) && !PART_NAME.test(text) && lines.some((line) => hasFolio(line.text));
   const listed = lines.filter((line, at) => !CONTENTS.test(line.text.trim()) && !isBracketed(line.text) && !isSaid(line, at));
   const others = infos.filter(({ index, text }) => !paragraphs.has(index) && lettersOf(text));
-  return { paragraphs, entries: entriesOf(inParts(withSecondLines(listed, others.filter(({ inTable }) => !inTable), pages), others, pages)) };
+  return { paragraphs, entries: entriesOf(withSections(inParts(withSecondLines(listed, others.filter(({ inTable }) => !inTable), pages), others, pages))) };
 }
 
 /** The name of a part in brackets, which is no one who wrote it. */
@@ -346,6 +346,7 @@ const WRITER = /^[\s／/]+[\p{L}·‧・．.\s]{2,14}$/u;
 interface Line {
   text: string;
   size: number;
+  style?: string;
   depth?: Level;
 }
 
@@ -390,6 +391,49 @@ function withSecondLines(lines: Line[], infos: ParaInfo[], pages: string[]): Lin
 
 /** What the number that a title begins with counts, where that is chapters, as in 第一章 and 第3課; null for any other. */
 const chapterUnitOf = (title: string): string | null => /^第\s*[\d〇零一二三四五六七八九十百]{1,5}\s*([章回講讲課课])(?=$|[\s\p{P}])/u.exec(title.trim())?.[1] ?? null;
+
+/**
+ * The list with its sections a level under their chapters, where these are set in one size with them: in a style that no chapter has,
+ * and counted from one again under each. The list stays as it is where any entry between two chapters is not of such a count,
+ * and where parts are over its chapters.
+ */
+function withSections(lines: Line[]): Line[] {
+  const heads = lines.flatMap(({ text, depth }, at) => (chapterUnitOf(text) !== null && depth === undefined ? [at] : []));
+  const numbers = heads.map((at) => openingNumber(lines[at]!.text)?.n ?? NaN);
+  const styles = new Set(heads.map((at) => lines[at]!.style));
+  if (heads.length < 2 || new Set(heads.map((at) => chapterUnitOf(lines[at]!.text))).size !== 1 || !numbers.every((n, i) => n === numbers[0]! + i)) return lines;
+  const sections = new Set<number>();
+  let counted = 0;
+  for (const [i, head] of heads.entries()) {
+    const end = heads[i + 1] ?? lines.length;
+    let count = 0;
+    let at = head + 1;
+    for (; at < end; at += 1) {
+      const { text, style, depth } = lines[at]!;
+      const number = openingNumber(withoutFolio(text));
+      if (style && !styles.has(style) && depth === undefined && number?.unit === "" && number.n === count + 1 && nameAfterNumber(withoutFolio(text))) {
+        count += 1;
+        sections.add(at);
+      }
+      // A title may go on over a second line, which has no page.
+      else if (!count || hasFolio(text) || styles.has(style)) break;
+    }
+    // Only the last chapter has something after it that is of none.
+    if (at < end && i < heads.length - 1) return lines;
+    if (count > 1) counted += 1;
+  }
+  return counted * 2 > heads.length ? lines.map((line, at) => (sections.has(at) ? { ...line, depth: 2 } : line)) : lines;
+}
+
+/** Two names of one chapter have this share of their letters in common. */
+const ALMOST = 0.8;
+/** What tells one piece from the next that is called the same, as 上 and 下, II and III, or a year. */
+const COUNTS = /[\p{N}〇零一二三四五六七八九十上中下前後后IVX]/u;
+/** Whether two names differ in no more than a few letters, none of which counts. */
+function isAlmost(one: string, other: string): boolean {
+  const { shared, left } = compareLetters(lettersOf(one), lettersOf(other));
+  return shared >= ALMOST && !left.some((letter) => COUNTS.test(letter));
+}
 
 /** The list with an entry for each part whose name stands on the line of its first chapter, and without the names of those who wrote the prefaces. */
 function inParts(lines: Line[], infos: ParaInfo[], pages: string[]): Line[] {
@@ -595,8 +639,12 @@ export function suggestTitles(infos: ParaInfo[], pages: string[], paged: PagedCo
   }).filter((at) => keyIn(entries, infos[at]!.text) === undefined));
   // Whom the book says made it, as in 作者：甲, is no title where the name stands alone before the contents, as on the title page.
   const makers = new Set(infos.flatMap(({ text }) => (MAKER.test(text) && text.length <= TITLE_CHARS ? text.replace(MAKER, "").split(/[、,，／/]/).map((name) => name.trim()) : [])).filter((name) => name.length > 1 && NAMES.test(name)));
-  const listStart = Math.min(...contents);
-  const isMaker = (at: number): boolean => contents.size > 0 && at < listStart && makers.has(infos[at]!.text.trim()) && keyIn(entries, infos[at]!.text) === undefined;
+  const listStart = contents.size ? Math.min(...contents) : 0;
+  const isMaker = (at: number): boolean => at < listStart && makers.has(infos[at]!.text.trim()) && keyIn(entries, infos[at]!.text) === undefined;
+  /** Whether the page of a line has only short ones, none of them a sentence. */
+  const isWithoutText = (at: number): boolean => infos.every(({ text }, one) => pages[one] !== pages[at] || (text.length <= TITLE_CHARS && !PROSE.test(text)));
+  /** Whether a line is but a name on a page without text before the contents, as that of the author on the title page. */
+  const isNameAhead = (at: number): boolean => at < listStart && NAMES.test(infos[at]!.text.replace(/\s+/g, "")) && !isMatter(infos[at]!) && isWithoutText(at);
   const isOpen = (at: number): boolean => !contents.has(at) && !paged?.labels.has(at) && !paged?.authors.has(at) && !bylines.has(at) && !authors.has(at) && !signed.has(at) && !isMaker(at) && !(paged?.unsure.has(at) && !isHead(infos[at]!)) && !infos[at]!.inTable && infos[at]!.text !== "";
   const sizeAt = (at: number): number => infos[at]!.fontSizePt ?? 0;
 
@@ -638,6 +686,28 @@ export function suggestTitles(infos: ParaInfo[], pages: string[], paged: PagedCo
       break;
     }
   });
+  // The list may write the name of a chapter a little otherwise than the page that it numbers, as 山谷與漁網 for 山谷和漁網.
+  const matched = new Set([...found.keys()].map((key) => entries.get(key)!));
+  const taken = new Set([...found.values()].flat());
+  const almost = [...entries].flatMap(([key, entry]) => {
+    const { n, name } = partsOf(entry);
+    const unit = chapterUnitOf(entry.text);
+    if (matched.has(entry) || unit === null || n === undefined || entry.folio === null) return [];
+    matched.add(entry);
+    return infos.flatMap(({ pageBreakBefore }, at): { key: string; at: number; next?: number }[] => {
+      const text = texts[at]!;
+      if (!pageBreakBefore || Number(folios[at]) !== entry.folio || !isOpen(at) || taken.has(at) || joined.has(at) || chapterUnitOf(text) !== unit || openingNumber(text)?.n !== n) return [];
+      if (!isNumber(text)) return isAlmost(name, nameAfterNumber(text)) ? [{ key, at }] : [];
+      const next = infos.findIndex((one, i) => i > at && lettersOf(one.text) !== "");
+      return next <= at + NUMBER_REACH && pages[next] === pages[at] && isOpen(next) && isAlmost(name, texts[next]!) ? [{ key, at, next }] : [];
+    });
+  });
+  for (const { key, at, next } of almost) {
+    // Volumes may each have a chapter of one number, and nothing tells which of two that are alike is meant.
+    if (almost.filter((one) => one.key === key || one.at === at).length > 1) continue;
+    if (next !== undefined) joined.set(at, next);
+    found.set(key, [at]);
+  }
   // The list may call an appendix by its number too, where the book has that only at the head of its pages, smaller than its text.
   for (const [key, { text }] of entries) {
     const name = lettersOf(APPENDIX.exec(text)?.[1] ?? "");
@@ -677,10 +747,7 @@ export function suggestTitles(infos: ParaInfo[], pages: string[], paged: PagedCo
     infos[at]!.headingLevel = level;
   };
   /** Whether a name stands with what those who made the book did, on a page with no text. */
-  const isAmongMakers = (at: number): boolean => {
-    const own = infos.filter(({ index }) => pages[index] === pages[at]);
-    return own.every(({ text }) => text.length <= TITLE_CHARS && !PROSE.test(text)) && own.some(({ text }) => MAKER.test(text));
-  };
+  const isAmongMakers = (at: number): boolean => isWithoutText(at) && infos.some(({ index, text }) => pages[index] === pages[at] && MAKER.test(text));
   const isOnListed = (at: number, folio: number): boolean => Math.abs(Number(folios[at] || NaN) - folio) <= 1;
   // Only where the numbers on the list are those of the pages do they tell a name that is said elsewhere, as on the title page or in the imprint.
   const onPages = [...found].flatMap(([key, own]) => (entries.get(key)!.folio === null ? [] : [own.some((at) => isOnListed(at, entries.get(key)!.folio!))]));
@@ -800,6 +867,7 @@ export function suggestTitles(infos: ParaInfo[], pages: string[], paged: PagedCo
     const isLikely = named ? ({ text }: ParaInfo): boolean => text.length <= TITLE_CHARS : isTitleLike;
     // One as long as a paragraph is none, whatever the others are, while a title may well ask something.
     const open = own.filter((at) => !infos[at]!.headingLevel && !isLong(infos[at]!.text));
+    const like = open.filter((at) => !isNameAhead(at));
     const listed = listedIn(own);
     const first = lines[0]!;
     const below = belowAt(first.fontSizePt ?? 0);
@@ -811,15 +879,15 @@ export function suggestTitles(infos: ParaInfo[], pages: string[], paged: PagedCo
     if (!open.length || lines.filter(isLikely).length < lines.length * 0.8) continue;
     const numbers = lines.map(({ text }) => numberOf(text));
     if (named && listed.length < own.length * 0.8) for (const at of open) set(at, named);
-    else if (listed.length >= own.length * 0.8) for (const at of open.filter((one) => isLikely(infos[one]!))) {
+    else if (listed.length >= own.length * 0.8) for (const at of like.filter((one) => isLikely(infos[one]!))) {
       // Two prefaces may be called the same, of which the list tells one apart.
       const same = listed.filter((one) => lettersAt(one) === lettersAt(at));
       set(at, usual((same.length ? same : listed).map((one) => infos[one]!.headingLevel as Level)));
     }
-    else if (listed.length > 1 && listed.length * 2 >= own.length) for (const at of open.filter((one) => isTitleLike(infos[one]!))) setLoose(at, below);
+    else if (listed.length > 1 && listed.length * 2 >= own.length) for (const at of like.filter((one) => isTitleLike(infos[one]!))) setLoose(at, below);
     else if (own.length < ALIKE || numbers.every((n) => n !== null)) continue;
-    else if (hasTitles && first.bold && bodyBold !== "true" && (first.fontSizePt ?? 0) >= body && open.length >= own.length * 0.8) for (const at of open.filter((one) => !BULLET.test(infos[one]!.text) && !SECOND_NAME.test(infos[one]!.text) && isTitleOrQuestion(infos[one]!))) setLoose(at, below);
-    else if (!hasTitles && (first.fontSizePt ?? 0) >= body * LARGER) for (const at of open.filter((one) => isTitleOrQuestion(infos[one]!))) setLoose(at, 1);
+    else if (hasTitles && first.bold && bodyBold !== "true" && (first.fontSizePt ?? 0) >= body && open.length >= own.length * 0.8) for (const at of like.filter((one) => !BULLET.test(infos[one]!.text) && !SECOND_NAME.test(infos[one]!.text) && isTitleOrQuestion(infos[one]!))) setLoose(at, below);
+    else if (!hasTitles && (first.fontSizePt ?? 0) >= body * LARGER) for (const at of like.filter((one) => isTitleOrQuestion(infos[one]!))) setLoose(at, 1);
   }
 
   // One whose words are all in the character style of titles is a title too, whatever the style of its paragraph.
@@ -833,7 +901,7 @@ export function suggestTitles(infos: ParaInfo[], pages: string[], paged: PagedCo
     const titled = own.filter((at) => infos[at]!.headingLevel);
     // A number alone, or one with the sign of a list, is one only among others such.
     const isOdd = (is: (text: string) => boolean, at: number): boolean => is(infos[at]!.text) && !titled.some((one) => is(infos[one]!.text));
-    const like = own.filter((at) => infos[at]!.headingLevel || (isTitleOrQuestion(infos[at]!) && lettersAt(at).length > 1 && !isOdd(isNumber, at) && !isOdd((text) => BULLET.test(text), at)));
+    const like = own.filter((at) => infos[at]!.headingLevel || (!isNameAhead(at) && isTitleOrQuestion(infos[at]!) && lettersAt(at).length > 1 && !isOdd(isNumber, at) && !isOdd((text) => BULLET.test(text), at)));
     if (titled.length < ALIKE || titled.length < like.length * 0.8) continue;
     const level = usual(titled.map((at) => infos[at]!.headingLevel as Level));
     const sizes = new Set(titled.filter((at) => infos[at]!.headingLevel === level).map(sizeAt));

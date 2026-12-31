@@ -224,8 +224,9 @@ export function settlePictures(paragraphs: BookPara[], pictures: ReadonlyMap<str
   }
   for (const unit of units.sort((a, b) => a.page - b.page || byReading(a.box, b.box, printed.isVertical))) {
     let at = slotOf(unit.box, unit.page, out, printed) ?? stays(unit);
-    // Of several in one place, the first is read first.
-    for (let seen = out[at]; seen && boxes.get(seen)?.page === unit.page && byReading(boxes.get(seen)!.box, unit.box, printed.isVertical) <= 0; seen = out[at]) at += 1;
+    // Of several in one place, the first is read first, and those of the pages before it are.
+    const isAhead = (other: Pick<Unit, "page" | "box"> | undefined): boolean => !!other && (other.page < unit.page || (other.page === unit.page && byReading(other.box, unit.box, printed.isVertical) <= 0));
+    while (out[at] && isAhead(boxes.get(out[at]!))) at += 1;
     out.splice(at, 0, ...unit.own);
     for (const para of unit.own) boxes.set(para, unit);
   }

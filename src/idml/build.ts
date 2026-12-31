@@ -177,7 +177,7 @@ export async function buildIdmlWith(input: IdmlBuildInput, processor: ImageProce
   ];
   const inPlates = new Set([...onPictures, ...plates.flatMap(({ caption, words }) => [...caption, ...words]), ...[...bound.of.values()].flat()]);
   const unplaced = await unplacedWords(book, pdf, pagesOf([...book.stray.filter(isOpen), ...skipped].flatMap(({ number }) => number ?? []).concat(chosen.left)), inBook, titles, inPlates);
-  const built = buildIdmlChapters(book, meta.title, structure, images, { ...options, plates, onPictures, designs: design.openers, unplaced, captions: bound.of, labels, pangu: options.pangu === false ? undefined : PANGU, language: meta.lang });
+  const built = buildIdmlChapters(book, meta.title, structure, images, { ...options, plates, onPictures, designs: design.openers, unplaced, captions: bound.of, grouped: bound.grouped, ofTwo: bound.ofTwo, labels, pangu: options.pangu === false ? undefined : PANGU, language: meta.lang });
   // The addresses have their links by now, but for those that may be broken.
   const { epub, report: finished } = await packageBook({
     meta, chapters: built.chapters, images: built.images, cover: input.cover, dominantFont: built.dominantFont, css: built.css, autolink: false, nav: built.nav, processor,

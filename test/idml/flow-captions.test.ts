@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { PARTED, pairCaptions } from "../../src/idml/figures.js";
+import { namesTwo, saysSeveral } from "../../src/idml/pictures.js";
 import { flowCaptions, labelsOver } from "../../src/idml/flow-captions.js";
 import { bookTitlesIn } from "../../src/idml/title-page.js";
 import type { BookPara, IdmlBook } from "../../src/idml/read.js";
@@ -30,6 +31,41 @@ function bookOf(specs: Spec[]) {
 }
 const KNOWN: Spec = { text: "清晨的木橋", style: "caption", page: 1, isCaption: true, isPlaced: true };
 
+describe("a caption that may be of two pictures", () => {
+  const [UPPER, LOWER] = [box(28, 28, 428, 331), box(28, 350, 428, 652)];
+  const NAMES = "山谷的木橋及渡口的燈塔。";
+  const codes = (text: string, other: Box = UPPER, more: Spec[] = []): string[] => bookOf([{ picture: other }, ...more, { picture: LOWER }, { text, isCaption: true, isPlaced: true }]).bound().codes;
+  it("is told of where it is a short phrase of two things and another picture as large has none", () => {
+    for (const and of "及與和与") expect(codes(NAMES.replace("及", and))).toEqual(["captions-of-two"]);
+  });
+  // How the captions of pictures one above the other speak of only one of them.
+  it.each([
+    ["a name alone", "渡口的燈塔。"],
+    ["a year and a place", "一九二〇年代的渡口"],
+    ["a sentence with a comma", "牧人趕着羊群走過木橋，遠處是村口和榕樹。"],
+    ["a sentence with a colon", "山谷：木橋及渡口的燈塔"],
+    ["a long phrase", "多年以後仍然站在山谷裏的木橋旁邊等候渡船歸來的牧人及村口老榕樹下的孩子。"],
+    ["one that says which is meant", "上圖：山谷的木橋及渡口的燈塔"],
+    ["a word with 和 in it", "和平碼頭的早晨"],
+  ])("is not told of where it is %s", (_, text) => {
+    expect(codes(text)).toEqual([]);
+  });
+  it("is not told of where the other is of another size, or has a caption of its own", () => {
+    expect(codes(NAMES, box(28, 28, 228, 180))).toEqual([]);
+    expect(codes(NAMES, UPPER, [{ text: "黃昏的榕樹", isCaption: true, isPlaced: true }])).toEqual([]);
+  });
+  it("is none for a word that has one of the letters for and in it", () => {
+    expect(["渡口的和平碼頭", "古代埃及石塔", "山谷共和國的早晨", "牧人參與的節慶", "渡口的和平碼頭及燈塔"].map(namesTwo)).toEqual([false, false, false, false, true]);
+  });
+  it("tells which it means by where they stand or their numbers, and not by a word or a chapter", () => {
+    for (const text of ["上｜木橋", "木橋，下為燈塔", "由左起：木橋", "左邊是木橋", "見下圖", "兩張木橋的照片", "圖3及4", "圖一、圖二：木橋", "圖 3-1 至圖 3-4", "圖一至三"]) expect([text, saysSeveral(text)]).toEqual([text, true]);
+    for (const text of ["牆上是木橋的照片", "江面上方的燈塔", "收穫之後：木橋", "天上起霧的早晨", "圖 3-1 木橋", "圖3、木橋", "圖3 和平碼頭", "圖三、一座木橋", "圖3、1920年的木橋"]) expect([text, saysSeveral(text)]).toEqual([text, false]);
+  });
+  it("has no more than its number before the two", () => {
+    expect(["圖 3 木橋及燈塔", "圖三"].map(namesTwo)).toEqual([true, false]);
+  });
+});
+
 describe("captions in the running text", () => {
   it("are those in the style of one in a frame, of the picture they are beside or under", () => {
     const picture = { picture: box(40, 100, 240, 300) };
@@ -58,6 +94,91 @@ describe("captions in the running text", () => {
     const { bound } = bookOf([KNOWN, { text: "黃昏的榕樹", style: "caption", at: [60, 315] }]);
     expect(bound([plate]).of).toEqual([[plate, [1]]]);
     expect(bound([{ ...plate, isFull: true }]).codes).toEqual([]);
+  });
+});
+
+describe("captions in frames of their own that nothing bound", () => {
+  const plate = (over: Box): Plate => ({ page: 0, box: over, caption: [], words: [], isFull: false }) as unknown as Plate;
+  const bound = (frame: Box, plates: Plate[], text = "黃昏的榕樹") => {
+    const { book } = bookOf([KNOWN, { text, style: "caption", isPlaced: true, at: [60, 315] }]);
+    book.layout.frames = [{ story: "s", page: 0, box: frame }] as IdmlBook["layout"]["frames"];
+    const { of, report } = flowCaptions(book, new Map(), plates, () => false);
+    return { of: [...of], codes: report.map(({ code }) => code) };
+  };
+  const own = plate(box(40, 100, 240, 300));
+  it("are of the picture cut out of print that they are under or beside", () => {
+    expect(bound(box(40, 305, 240, 320), [own, plate(box(40, 400, 240, 500))]).of).toEqual([[own, [1]]]);
+    // On a page that is read on its side, the frame is what tells.
+    expect(bound(box(15, 100, 30, 300), [own]).of).toEqual([[own, [1]]]);
+  });
+  it("may stand anywhere in the margin where they are the only one of the page", () => {
+    const margin = box(300, 420, 315, 560);
+    expect(bound(margin, [own]).of).toEqual([[own, [1]]]);
+    expect(bound(margin, [own, plate(box(40, 20, 120, 60))]).of).toEqual([[own, [1]]]);
+    // Not where another picture is nearly as near, nor where another caption is there.
+    expect(bound(margin, [own, plate(box(40, 60, 140, 260))])).toEqual({ of: [], codes: ["captions-unsure"] });
+    const { book } = bookOf([KNOWN, ...["s", "t"].map((): Spec => ({ text: "黃昏的榕樹", style: "caption", isPlaced: true, at: [60, 315] }))]);
+    book.paragraphs[2]!.story = "t";
+    book.layout.frames = ["s", "t"].map((story) => ({ story, page: 0, box: margin })) as IdmlBook["layout"]["frames"];
+    expect([...flowCaptions(book, new Map(), [own], () => false).of]).toEqual([]);
+  });
+  it("may be of a picture over the binding, on either of its pages", () => {
+    const { book } = bookOf([KNOWN, { text: "黃昏的榕樹", style: "caption", isPlaced: true, at: [60, 315] }, { picture: box(-400, 100, 300, 300), page: 1 }]);
+    book.layout.frames = [{ story: "s", page: 0, box: box(380, 320, 395, 460) }] as IdmlBook["layout"]["frames"];
+    book.layout.pages = [0, 400].map((left) => ({ left, top: 0, width: 400, height: 600 })) as IdmlBook["layout"]["pages"];
+    const graphic = { id: "g2", page: 1, pages: [0, 1], box: box(-400, 100, 300, 300) } as Graphic;
+    expect([...flowCaptions(book, new Map([["g2", graphic]]), [], () => false).of]).toEqual([[book.paragraphs[2], [1]]]);
+  });
+  describe("of a page with two pictures", () => {
+    const LEFT = box(125, 67, 250, 280);
+    const captioned = (right: Box, isCut = false) => {
+      const { book } = bookOf([KNOWN, { picture: LEFT }, { text: "晨霧籠罩山谷。" }, { picture: right }, { text: "村民的簽名", style: "caption", isPlaced: true, at: [30, 400] }]);
+      book.layout.frames = [{ story: "s", page: 0, box: box(28, 350, 46, 629) }] as IdmlBook["layout"]["frames"];
+      const pictures = new Map([[1, LEFT], ...(isCut ? [] : [[3, right] as const])].map(([i, own]) => [`g${i as number}`, { id: `g${i as number}`, page: 0, pages: [0], box: own } as Graphic]));
+      const { of, grouped, report } = flowCaptions(book, pictures, isCut ? [plate(right)] : [], () => false);
+      const at = (one: unknown): number => book.paragraphs.indexOf(one as BookPara);
+      return { of: [...of].map(([one, own]) => [at(one), own]), grouped: [...grouped].map(([, own]) => own.map(at)), codes: report.map(({ code }) => code) };
+    };
+    it("are of both where they are a pair, side by side or one above the other", () => {
+      const both = { of: [[3, [4]]], grouped: [[1, 3]], codes: ["captions-in-text"] };
+      expect(captioned(box(258, 67, 384, 280))).toEqual(both);
+      expect(captioned(box(125, 288, 250, 500))).toEqual(both);
+    });
+    it("are of the nearer where the other is far off, and else are told of", () => {
+      expect(captioned(box(400, 67, 470, 120))).toEqual({ of: [[1, [4]]], grouped: [], codes: ["captions-in-text"] });
+      const none = { of: [], grouped: [], codes: ["captions-unsure"] };
+      expect(captioned(box(60, 20, 110, 200))).toEqual(none);
+      // One cut out of print goes where print has it, and cannot be put with the other.
+      expect(captioned(box(258, 67, 384, 280), true)).toEqual(none);
+    });
+  });
+  it("are each of the picture over their own frame, though the two frames are of one story", () => {
+    const [LEFT, RIGHT] = [box(40, 100, 180, 200), box(220, 300, 360, 400)];
+    const { book, bound } = bookOf([KNOWN, { picture: LEFT }, { picture: RIGHT }, { text: "清晨的木橋", style: "caption", isPlaced: true, at: [45, 215] }, { text: "渡口的燈塔", style: "caption", isPlaced: true, at: [225, 415] }]);
+    book.layout.frames = [box(40, 205, 180, 225), box(220, 405, 360, 425)].map((one) => ({ story: "s", page: 0, box: one })) as IdmlBook["layout"]["frames"];
+    expect(bound().of).toEqual([[1, [3]], [2, [4]]]);
+  });
+  describe("where another picture is near", () => {
+    const [LEFT, FAR] = [box(28, 67, 200, 280), box(280, 420, 400, 560)];
+    const said = (specs: Spec[], frame: Box): unknown => {
+      const { book, bound } = bookOf([KNOWN, ...specs]);
+      book.layout.frames = [{ story: "s", page: 0, box: frame }] as IdmlBook["layout"]["frames"];
+      return bound();
+    };
+    const note: Spec = { text: "村民的簽名", style: "caption", isPlaced: true };
+    it("are not of it where they are a label within one", () => {
+      expect(said([{ picture: LEFT }, note, { picture: FAR }], box(60, 100, 120, 120))).toEqual({ of: [], codes: ["captions-unsure"] });
+    });
+    it("are not of it where they stand by one that has its caption", () => {
+      expect(said([{ picture: LEFT }, { text: "清晨的木橋", style: "caption", isCaption: true, isPlaced: true }, note, { picture: FAR }], box(205, 300, 260, 320))).toEqual({ of: [], codes: ["captions-unsure"] });
+    });
+    it("are none where their frame has more than captions", () => {
+      expect(said([{ picture: LEFT }, { text: "鐘樓", style: "head", isPlaced: true }, note], box(28, 285, 200, 310))).toEqual({ of: [], codes: ["captions-unsure"] });
+    });
+  });
+  it("are not those within a picture, nor long ones", () => {
+    expect(bound(box(60, 250, 120, 265), [own])).toEqual({ of: [], codes: ["captions-unsure"] });
+    expect(bound(box(40, 305, 240, 320), [own], "村口的老榕樹".repeat(40)).of).toEqual([]);
   });
 });
 

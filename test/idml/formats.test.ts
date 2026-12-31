@@ -100,6 +100,31 @@ describe("numbers InDesign draws before paragraphs", () => {
     expect(made.report.find(({ code }) => code === "auto-numbers")).toMatchObject({ level: "yellow", pages: [1] });
   });
 
+  it("are in Chinese where print has them so, though the file counts by digits", async () => {
+    const wide = number('NumberingExpression="^#．^t"');
+    const listed = (first: string, second: string) => make([[LONG], ["山谷的早晨", wide], ["木橋的黃昏", wide], [LONG]], { print: [[40, 80, LONG], [40, 120, first], [40, 140, second], [40, 200, LONG]] });
+    const made = await listed("一．山谷的早晨", "二．木橋的黃昏");
+    expect(made.html).toMatch(/一．\s*(?:<\/span>)?山谷的早晨/);
+    expect(made.html).toMatch(/二．\s*(?:<\/span>)?木橋的黃昏/);
+    expect(made.html).not.toContain("<ol");
+    expect(made.report.find(({ code }) => code === "auto-numbers")?.level).toBe("green");
+    expect(codes(made)).not.toContain("conservation-failed");
+    const digits = await listed("1．山谷的早晨", "2．木橋的黃昏");
+    expect(digits.html).toMatch(/<ol>\s*<li>山谷的早晨/);
+  });
+
+  it("are not taken from the end of a longer one in Chinese", async () => {
+    const made = await make([[LONG], ["山谷的早晨", number()], [LONG]], { print: [[40, 80, LONG], [40, 120, "十一山谷的早晨"], [40, 200, LONG]] });
+    expect(made.html).toMatch(/<ol>\s*<li>山谷的早晨/);
+    expect(made.report.find(({ code }) => code === "auto-numbers")?.level).toBe("yellow");
+  });
+
+  it("are not taken from the end of the line above", async () => {
+    const made = await make([[LONG], ["這是其一"], ["山谷的早晨", number()], [LONG]], { print: [[40, 80, LONG], [40, 120, "這是其一"], [40, 140, "山谷的早晨"], [40, 200, LONG]] });
+    expect(made.html).toMatch(/<ol>\s*<li>山谷的早晨/);
+    expect(made.report.find(({ code }) => code === "auto-numbers")?.level).toBe("yellow");
+  });
+
   it("are written out where they are no plain ones", async () => {
     const roman = number('NumberingFormat="I, II, III, IV..." NumberingExpression="(^#)^t"');
     const made = await make([[LONG], ["山谷的早晨", roman], ["木橋的黃昏", roman], [LONG]], { print: [[40, 80, LONG], [40, 120, "(I)山谷的早晨"], [40, 140, "(II)木橋的黃昏"], [40, 200, LONG]] });
@@ -518,6 +543,12 @@ describe("what is set in by other means", () => {
     // One of a line has no second to measure by.
     const short = await make([[LONG], ["<Content>紅色類　<?ACE 7?></Content><Content>木橋和鐘聲</Content>"], [LONG]], { print: [[40, 80, LONG], [40, 200, "紅色類　木橋和鐘聲"], [40, 400, LONG]] });
     expect(classOf(short, "紅色類")).toContain("h-indent-3em");
+  });
+
+  it("has its first line where the file sets that in, and the others further in", async () => {
+    const text = "（一）" + LONG;
+    const made = await make([[LONG], [`<Content>（一）<?ACE 7?></Content><Content>${LONG}</Content>`, 'FirstLineIndent="20"'], [LONG]], { print: [[40, 80, LONG], [60, 200, text.slice(0, 20)], [90, 216, text.slice(20)], [40, 400, LONG]] });
+    expect(classOf(made, "（一）")).toMatch(/m-left-010per h-indent-3em/);
   });
 
   it("is so as a whole where the sign for it comes before any word", async () => {

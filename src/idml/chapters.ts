@@ -13,7 +13,7 @@ import type { BlankLines, Chapter, FontClass, ImageRef, NavPlace, PanguOptions, 
 import { titleSizes, type TitleSizes } from "./sizes.js";
 import { unprovenItems } from "./broken-titles.js";
 import { NUMBER_REACH, SECOND_NAME, TITLE_CHARS, bodyLook, chainFrom, closedUp, isNextTitle, isNumber, isSetWide, gapAfter, joinedTitle, levelsOf, titleWords, type IdmlLabel, type Level } from "./headings.js";
-import type { FlowCaptions, PictureLabels } from "./flow-captions.js";
+import { frameOf, type FlowCaptions, type PictureLabels } from "./flow-captions.js";
 import { PARTED, PictureNames, finishPictures, keptCss, keptWithNext, notePictureCss, noteTitleCss, pairCaptions, smallPictures, widthsCss, wordName } from "./figures.js";
 import { findImprint, imprintTitle } from "./imprint.js";
 import { wordPicture, wordsCss } from "./word-pictures.js";
@@ -35,7 +35,9 @@ import { galleriesIn, type Gallery } from "./galleries.js";
 import { placeOf, type Plate } from "./plates.js";
 import { notesOfTables } from "./tables.js";
 import type { Opener } from "./openers.js";
+import { boxOn, gapOf } from "./layout.js";
 import { byReading } from "./order.js";
+import { ADJOINING, areAlike, gapUnder, saysSeveral } from "./pictures.js";
 import { noteMarks, numberNotes } from "./note-numbers.js";
 import { lettersOf, pageAt } from "./print.js";
 import type { BookPara, IdmlBook } from "./read.js";
@@ -44,8 +46,8 @@ import { fontOfAll, KEPT, SPACE, setInBox, isSource, settingsOf, usualCss, type 
 import { excerpt, excerptOn, notesOf, numberOfPara, pageName, replaced, runsOf, textOf, unbroken } from "./stories.js";
 import { OFTEN, lookPages } from "./candidates.js";
 import { setTitlePages } from "./title-page.js";
-import type { Inline, LeftOut, StoryPara } from "./types.js";
-import { addressIn, jacketChapters, jacketItems, isPreface, namesIn, withoutJacket, type JacketChapter, type JacketKind } from "./jacket.js";
+import type { Box, Inline, LeftOut, StoryPara } from "./types.js";
+import { addressIn, jacketChapters, jacketItems, isPreface, namesIn, unchosenItems, withoutJacket, type JacketChapter, type JacketKind } from "./jacket.js";
 import { notePictureItems, notesOfPictures } from "./note-pictures.js";
 import type { Unplaced } from "./unplaced.js";
 
@@ -73,6 +75,10 @@ export interface IdmlOptions {
   unplaced?: Unplaced[];
   /** The captions set in the running text, by the picture or the paragraph with one that they are of. */
   captions?: FlowCaptions["of"];
+  /** The pictures that share one of those, by the last. */
+  grouped?: FlowCaptions["grouped"];
+  /** The captions that may be of two pictures. */
+  ofTwo?: FlowCaptions["ofTwo"];
   labels?: PictureLabels;
   /** The names cut out with the pictures of the text that they are on, by their positions. */
   onPictures?: number[];
@@ -169,6 +175,10 @@ class Builder {
   private readonly inNotes = new Map<string, ImageRef[]>();
   private readonly ofNotes = new Set<BookPara | Plate>();
   private readonly captions: FlowCaptions["of"];
+  /** What opens its page now that the caption before it is with its picture. */
+  private readonly nowOpen = new Set<BookPara>();
+  /** Where print has each picture, by how it is written. */
+  private readonly shownAt = new Map<string, Pick<Plate, "page" | "box">>();
   /** The numbers the notes are shown by, where they are not counted through the book. */
   private readonly shownNumbers = new Map<string, number>();
   private readonly dominantFont: FontClass;
@@ -254,6 +264,20 @@ class Builder {
     // The first row of a table keeps its place until all else is where it goes.
     const tables = new Map(plates.flatMap((plate) => (plate.isTable && !plate.isLoose ? [[plate.words[0]!, plate]] : [])));
     const order = this.joinNumbers(paragraphs.map((_, index) => [index]).filter(([index]) => !contents.has(index!) && (!moved.has(index!) || tables.has(index!))));
+    // Pictures of one caption stand together, where the first of them does.
+    const isInOrder = new Set(order.map(([index]) => paragraphs[index!]!));
+    const grouped = [...(this.opts.grouped ?? [])].map(([last, own]) => [last, own.filter((one) => isInOrder.has(one))] as const).filter(([last, own]) => this.captions.has(last) && own.at(-1) === last && own.length > 1);
+    for (const [, [first, ...rest]] of grouped) this.moveAfter(order, rest, first!);
+    // One with a caption begins a box of its own, and the first of a group does for all of them.
+    const beginsBox = new Set(this.captions.keys());
+    for (const [last] of grouped) beginsBox.delete(last);
+    for (const [, [first]] of grouped) beginsBox.add(first!);
+    // Where a caption that goes to its picture opened a page, what is after it on that page now does.
+    for (const index of bound) {
+      const { opensPage, page } = paragraphs[index]!;
+      const next = opensPage ? order.find(([at]) => at! > index && paragraphs[at!]!.page === page) : undefined;
+      if (next) this.nowOpen.add(paragraphs[next[0]!]!);
+    }
     this.titleSizes = titleSizes(this.book, this.levels, order.filter(([index]) => this.levels[index!]! > 0));
     for (const index of contents) this.leave("contents", paragraphs[index]!);
     if (contents.size) {
@@ -265,7 +289,9 @@ class Builder {
     // The captions that go to their pictures have their notes where they were set.
     this.numberNotes(bound.length ? [...order, ...bound.map((index) => [index])].sort((a, b) => a[0]! - b[0]!) : order);
     const imprint = this.imprint();
-    const ends = endPages(paragraphs, this.book.usual.size, { isOpener: (index) => this.openers.has(index), isTitle: (index) => this.levels[index]! > 0, isOther: (index) => imprint.has(index) || contents.has(index) });
+    // The names on a map are no page of their own.
+    const inPictures = new Set(plates.flatMap(({ isTable, words }) => (isTable ? [] : words)));
+    const ends = endPages(paragraphs, this.book.usual.size, { isOpener: (index) => this.openers.has(index), isTitle: (index) => this.levels[index]! > 0, isOther: (index) => imprint.has(index) || contents.has(index) || inPictures.has(index) });
     const seconds = new Set(order.flatMap(([, ...rest]) => rest));
     this.galleries = galleriesIn(paragraphs, {
       levels: this.levels, openers: this.openers, plates, captions: this.captions,
@@ -368,7 +394,9 @@ class Builder {
         const own = this.captions.get(one);
         if (own || isElsewhere(page) || isOffTable(page) || (isTable && page !== lastPage)) this.partPictures();
         tablePage = isTable ? page : null;
-        this.push(isTable ? tableHtml(image, tableNumber += 1) : imageHtml(image, [], image.alt));
+        const html = isTable ? tableHtml(image, tableNumber += 1) : imageHtml(image, [], image.alt);
+        this.push(html);
+        if (!isTable) this.shownAt.set(html, one);
         this.captionLines(own ?? caption);
         this.begins(paragraphs.findIndex((one) => one.page >= page));
         lastPage = page;
@@ -394,15 +422,16 @@ class Builder {
         else this.closeImprint();
         before = null;
       }
-      if (para.opensPage && !this.isOpenFor(para)) this.closeOpen();
-      if (para.opensPage) this.opened = { page: para.page, at: from ?? this.cur?.parts.length ?? 0, isPicture: para.isPicture, isPlate: from !== null, isAfterLast: from !== null && !para.startsPage };
+      const isOpening = this.opensPage(para);
+      if (isOpening && !this.isOpenFor(para)) this.closeOpen();
+      if (isOpening) this.opened = { page: para.page, at: from ?? this.cur?.parts.length ?? 0, isPicture: para.isPicture, isPlate: from !== null, isAfterLast: from !== null && !para.startsPage };
       if (level && titleOf(para)) {
         if (this.openers.has(index!)) isFront = false;
         this.heading([para, ...joined.map((one) => paragraphs[one]!)], level, this.openers.has(index!));
         before = null;
       } else {
         // Before the first chapter each printed page is one of its own, as a title page or a dedication.
-        if (!this.box && isFront && !isImprint && para.page !== lastPage && (para.opensPage || para.isPlaced)) this.endPage();
+        if (!this.box && isFront && !isImprint && para.page !== lastPage && (isOpening || para.isPlaced)) this.endPage();
         // No scene ends in an imprint or a caption.
         // Nor where the space is of a quotation or a name set apart.
         const isApart = [before, para].some((one) => one && this.settings.get(one)?.isApart);
@@ -416,9 +445,13 @@ class Builder {
         const isLast = this.opened?.isPicture || (this.opened?.isAfterLast && SENTENCE_END.test(textOf(para).trim()));
         if (isLast && !para.isPlaced && !para.startsPage) this.opened = null;
         const captions = this.captions.get(para);
-        if (captions || (para.isPicture && (isElsewhere(para.page) || isOffTable(para.page)))) this.partPictures();
+        if (beginsBox.has(para) || (para.isPicture && (isElsewhere(para.page) || isOffTable(para.page)))) this.partPictures();
         tablePage = null;
+        if (para.isCaption) this.partFar(para);
         this.paragraph(para, ornaments);
+        const [graphic] = para.isPicture ? para.inlines : [];
+        const shown = graphic?.kind === "graphic" && this.images.has(graphic.id) ? this.book.pictures.get(graphic.id) : undefined;
+        if (shown && isPicture(this.cur?.parts.at(-1))) this.shownAt.set(this.cur!.parts.at(-1)!, shown);
         if (captions) this.captionLines(captions);
         before = para;
       }
@@ -430,7 +463,7 @@ class Builder {
     if (isImprint) this.closeImprint();
     this.endPage();
     for (const one of [...jacket.filter(({ kind }) => kind !== "reading"), ...reading]) this.jacketChapter(one);
-    this.report.push(...jacketItems(jacket, this.ofJacket));
+    this.report.push(...jacketItems(jacket, this.ofJacket), ...unchosenItems(this.book.jacket, this.ofJacket));
 
     const blankLines = unusualBlankLines(spacings);
     if (!this.opts.sceneBreaks) {
@@ -638,8 +671,8 @@ class Builder {
       // What stands above the title on the page it opens is of its chapter.
       const at = (one: number): BookPara => paragraphs[order[one]![0]!]!;
       let to = next;
-      while (to > from + 1 && !at(to).opensPage && at(to - 1).page === at(next).page && (at(to - 1).isPicture || textOf(at(to - 1)).length <= EYEBROW_CHARS)) to -= 1;
-      if (next >= 0 && !at(to).opensPage) to = next;
+      while (to > from + 1 && !this.opensPage(at(to)) && at(to - 1).page === at(next).page && (at(to - 1).isPicture || textOf(at(to - 1)).length <= EYEBROW_CHARS)) to -= 1;
+      if (next >= 0 && !this.opensPage(at(to))) to = next;
       order.splice(from, 1);
       order.splice(next < 0 ? order.length : to - 1, 0, own);
     }
@@ -720,7 +753,7 @@ class Builder {
     const { paragraphs, typedNumbers, print, match } = this.book;
     const { shown, opens, report } = numberNotes(noteMarks(order, paragraphs, typedNumbers, print, match.offset, (at) => [1, 2].includes(this.levels[order[at]![0]!]!) && !this.isSection(order[at]![0]!)), {
       opensFile: (at) => this.openers.has(order[at]![0]!),
-      canOpen: (at) => { const index = order[at]![0]!; return this.levels[index] === 2 && !this.isSection(index) && paragraphs[index]!.opensPage && titleOf(paragraphs[index]!) !== ""; },
+      canOpen: (at) => { const index = order[at]![0]!; return this.levels[index] === 2 && !this.isSection(index) && this.opensPage(paragraphs[index]!) && titleOf(paragraphs[index]!) !== ""; },
       numbersOf: (own) => this.printedPages(own), paragraphs,
     });
     for (const [id, n] of shown) this.shownNumbers.set(id, n);
@@ -890,6 +923,31 @@ class Builder {
     if (isPicture(this.cur?.parts.at(-1))) this.push(PARTED);
   }
 
+  private readonly opensPage = (para: BookPara): boolean => para.opensPage || this.nowOpen.has(para);
+
+  /** Keeps the pictures that a caption stands away from out of the box of the one it is of, unless it speaks of several. */
+  private partFar(first: BookPara | undefined): void {
+    const { layout, paragraphs } = this.book;
+    const parts = this.cur?.parts ?? [];
+    if (!first?.isPlaced || !isPicture(parts.at(-1)) || paragraphs.some((para) => para.story === first.story && para.page === first.page && saysSeveral(textOf(para)))) return;
+    const frame = frameOf(this.book, first);
+    if (!frame) return;
+    const onPage = (one: Pick<Plate, "page" | "box">): Box => boxOn(layout, one, first.page);
+    const isOfTwo = this.opts.ofTwo?.has(first);
+    const own: Box[] = [];
+    for (let at = parts.length - 1; isPicture(parts[at]); at -= 1) {
+      const one = this.shownAt.get(parts[at]!);
+      if (!one) return;
+      const box = onPage(one);
+      // It may be set by any of those that are of the caption, as in rows of two.
+      if (own.length && gapUnder(box, frame) === null && own.every((other) => gapOf(box, other) > ADJOINING) && !(isOfTwo && own.length === 1 && areAlike(box, own[0]!))) {
+        parts.splice(at + 1, 0, PARTED);
+        return;
+      }
+      own.push(box);
+    }
+  }
+
   /** Sets each name over its own picture, once the pictures side by side are in one box. */
   private labelPictures(): void {
     const own = [...(this.opts.labels?.of ?? [])].map(([id, inlines]) => ({ src: `src="../${this.images.get(id)!.href}"`, html: keptWithNext(`<p class="align-center">${inlinesHtml(inlines, this.context())}</p>`) }));
@@ -897,6 +955,7 @@ class Builder {
   }
 
   private captionLines(captions: number[]): void {
+    this.partFar(this.book.paragraphs[captions[0]!]);
     for (const index of captions) {
       const para = this.book.paragraphs[index]!;
       this.noteUnderlines(para);

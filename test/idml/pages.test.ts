@@ -69,6 +69,16 @@ describe("frames side by side", () => {
     expect(printedBox({ box: { x0: 40, x1: 190, y0: 0, y1: 500 }, paragraphs } as Placed, [print])).toMatchObject({ y0: 70, y1: 120 });
   });
 
+  it("are read by the numbers of a list that goes on from one to the other in a book set vertically", () => {
+    const list = (from: number, count: number): string[] => Array.from({ length: count }, (_, i) => `${from + i} ${"木橋漁網鐘樓燈塔榕樹石階"[i % 12]}`);
+    const [first, second] = [list(1, 4), list(5, 4)];
+    expect(order([column(40, 400, first, 100), column(150, 400, second, 100)], true).read).toEqual([...first, ...second]);
+    // Its title goes with it.
+    expect(order([column(40, 400, first, 100), column(150, 370, ["下篇"], 100), column(150, 400, second, 100)], true).read).toEqual([...first, "下篇", ...second]);
+    // Others are read from the right.
+    for (const other of [list(6, 4), list(1, 4), ["木橋", "漁網", "鐘樓", "燈塔"]]) expect(order([column(40, 400, first, 100), column(150, 400, other, 100)], true).read).toEqual([...other, ...first]);
+  });
+
   it("are read from the top where one stands over another in a book set vertically", () => {
     // The mark shares just half its width with the title, and stands further to the right.
     expect(order([{ x: 256, width: 76, lines: [[300, "標記"]] }, { x: 136, width: 163, lines: [[170, "木橋"], [190, "漁網"]] }, { x: 131, width: 163, lines: [[53, "附錄曲目"]] }], true).read).toEqual(["附錄曲目", "木橋", "漁網", "標記"]);

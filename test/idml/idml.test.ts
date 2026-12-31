@@ -10,6 +10,7 @@ import { pageCandidates, pagesToJudge } from "../../src/idml/candidates.js";
 import { sortPictures } from "../../src/idml/pictures.js";
 import { findPlace, readPrint, type PrintedPage } from "../../src/idml/print.js";
 import { readIdml, type IdmlBook } from "../../src/idml/read.js";
+import { textOf } from "../../src/idml/stories.js";
 import type { Stories } from "../../src/idml/stories.js";
 import type { Graphic, Inline, StoryPara } from "../../src/idml/types.js";
 import { uprightPdf } from "../../src/idml/upright.js";
@@ -469,6 +470,99 @@ describe("a book from InDesign", () => {
     };
     expect(await made("左｜木橋。", "右｜榕樹。")).toMatch(/alt="左｜木橋。"[^]*class="caption">左｜木橋。[^]*alt="右｜榕樹。"[^]*class="caption">右｜榕樹。/);
     expect(await made("左｜木橋。", "上｜榕樹。")).not.toContain('class="caption"');
+  });
+
+  describe("of two pictures one above the other, with a caption under the lower", () => {
+    const shown = async (caption: string, gap: number): Promise<{ html: string; ofTwo: string | undefined }> => {
+      const [upper, lower] = [[40, 200, 240, 300], [40, 300 + gap, 240, 400 + gap]] as [number, number, number, number][];
+      const items = [{ page: 0, box: upper, file: "a.jpg", id: "a" }, { page: 0, box: lower, file: "b.jpg", id: "b" }, { page: 0, box: [40, 405 + gap, 240, 420 + gap], story: "caption" }] as BookSpec["items"];
+      const print = PRINT.map((lines) => [...lines]);
+      print[0]!.push([40, 415 + gap, caption]);
+      const { html, built } = await make(book({ stories: { caption: para(caption) }, items }), fakePdf(print, { images: { 1: [{ box: upper!, size: [900, 900] }, { box: lower!, size: [900, 900] }] } }));
+      return { html: html[0]!, ofTwo: built.report.find(({ code }) => code === "captions-of-two")?.message };
+    };
+    const altsOf = (html: string): string[] => [...html.matchAll(/<img[^>]*alt="([^"]*)"/g)].map(([, alt]) => alt!);
+    it("leaves the upper out of it, which is named by its chapter", async () => {
+      expect(altsOf((await shown("山谷裏的木橋", 40)).html)).toEqual([expect.stringMatching(/^第一章\u3000山谷.*圖/), "山谷裏的木橋"]);
+    });
+    it("is of both where it is a short phrase that names two things, which is told of", async () => {
+      const { html, ofTwo } = await shown("山谷的木橋及渡口的燈塔。", 18);
+      expect(altsOf(html)).toEqual(["山谷的木橋及渡口的燈塔。", "山谷的木橋及渡口的燈塔。"]);
+      expect(ofTwo).toMatch(/^有 1 條/);
+    });
+    it.each(["牧人在山谷裏趕羊，圖中可見木橋及燈塔。", "渡口的燈塔"])("leaves the upper out where it only speaks of what is in one, as %s", async (caption) => {
+      const { html, ofTwo } = await shown(caption, 18);
+      expect(altsOf(html)).toEqual([expect.stringMatching(/^第一章/), caption]);
+      expect(ofTwo).toBeUndefined();
+    });
+    it.each([["says so", "上圖及下圖：山谷裏的木橋", 40], ["tells of each", "上為木橋，下為榕樹", 40], ["stands under both as one", "山谷裏的木橋", 4]])("is of both where it %s", async (_, caption, gap) => {
+      expect(altsOf((await shown(caption, gap)).html)).toEqual([caption, caption]);
+    });
+  });
+
+  describe("with a caption in the margin that is known by its style", () => {
+    const [known, shared] = ["清晨的木橋", "兩張木橋的照片"];
+    const small = (text: string): string => para(text, { style: "small", size: 7 });
+    const styles = '<ParagraphStyle Self="ParagraphStyle/small" Name="small"/>';
+    type Four = [number, number, number, number];
+    const first = [{ page: 3, box: [100, 200, 300, 260] as Four, file: "a.jpg", id: "a" }, { page: 3, box: [100, 265, 300, 285] as Four, story: "known" }];
+    const shown = (box: Four): { box: Four; size: [number, number] } => ({ box, size: [900, 900] });
+    it("opens the chapter of its page with its picture, though it is read first", async () => {
+      const picture: Four = [100, 80, 300, 300];
+      const print = [[...PRINT[0]!, [100, 575, known]], [[20, 70, "渡口的燈塔"], [40, 480, "第二章　鐘聲"], [40, 510, LINES[2]!]], PRINT[2]!] as [number, number, string][][];
+      const items = [{ page: 0, box: [100, 480, 300, 560] as Four, file: "a.jpg", id: "a" }, { page: 0, box: [100, 565, 300, 585] as Four, story: "known" }, { page: 1, box: [15, 60, 95, 78] as Four, story: "shared" }, { page: 1, box: picture, file: "b.jpg", id: "b" }, { page: 1, box: [40, 460, 360, 490] as Four, story: "head" }];
+      const body = [para("第一章　山谷", { style: "title", size: 20 }), para(LINES[0]!), para(LINES[1]!), para("第三章　細雨", { style: "title", size: 20 }), para(LINES[3]!)].join("");
+      const spec = book({ body, styles, stories: { known: small(known), shared: small("渡口的燈塔"), head: para("第二章　鐘聲", { style: "title", size: 20 }) }, items });
+      const { html } = await make(spec, fakePdf(print, { images: { 1: [shown([100, 480, 300, 560])], 2: [shown(picture)] } }));
+      const chapter = html.find((one) => one.includes("鐘聲</h1>"))!;
+      expect(chapter).toMatch(/<img[^>]*alt="渡口的燈塔"[^]*<h1/);
+    });
+    it("keeps a picture on the facing page out of the box of a pair", async () => {
+      const [alone, ...pair]: Four[] = [[60, 80, 340, 200], [60, 100, 160, 200], [170, 100, 270, 200]];
+      const items = [...first, { page: 4, box: alone!, file: "n.jpg", id: "n" }, ...pair.map((box, i) => ({ page: 5, box, file: `s${i}.jpg`, id: `s${i}` })), { page: 5, box: [290, 330, 380, 350] as Four, story: "shared" }];
+      const print = [...PRINT.map((lines) => [...lines]), [[100, 275, known]], [], [[290, 340, shared]]] as [number, number, string][][];
+      const { html } = await make({ ...book({ styles, stories: { known: small(known), shared: small(shared) }, items }), pages: 6, isFacing: true }, fakePdf(print, { images: { 4: [shown([100, 200, 300, 260])], 5: [shown(alone!)], 6: pair.map(shown) } }));
+      expect([...html.join("").matchAll(/<img[^>]*alt="([^"]*)"/g)].map(([, alt]) => alt)).toEqual([known, expect.not.stringContaining(shared), shared, shared]);
+    });
+  });
+
+  it("puts the caption in the margin under all four pictures of a square", async () => {
+    const [known, shared] = ["清晨的木橋", "渡口的四座燈塔"];
+    const square = [[60, 100, 160, 200], [170, 100, 270, 200], [60, 210, 160, 310], [170, 210, 270, 310]] as [number, number, number, number][];
+    const small = (text: string): string => para(text, { style: "small", size: 7 });
+    const items = [{ page: 3, box: [100, 200, 300, 260], file: "a.jpg", id: "a" }, { page: 3, box: [100, 265, 300, 285], story: "known" }, ...square.map((box, i) => ({ page: 4, box, file: `s${i}.jpg`, id: `s${i}` })), { page: 4, box: [290, 330, 380, 350], story: "shared" }] as BookSpec["items"];
+    const print = [...PRINT.map((lines) => [...lines]), [[100, 275, known]], [[290, 340, shared]]] as [number, number, string][][];
+    const spec = book({ styles: '<ParagraphStyle Self="ParagraphStyle/small" Name="small"/>', stories: { known: small(known), shared: small(shared) }, items });
+    const { html } = await make({ ...spec, pages: 5 }, fakePdf(print, { images: { 4: [{ box: [100, 200, 300, 260], size: [900, 900] }], 5: square.map((box) => ({ box, size: [900, 900] as [number, number] })) } }));
+    expect([...html.join("").matchAll(/<img[^>]*alt="([^"]*)"/g)].map(([, alt]) => alt)).toEqual([known, shared, shared, shared, shared]);
+  });
+
+  describe("words beside a picture", () => {
+    const BOX: [number, number, number, number] = [100, 200, 300, 260];
+    /** A page for each caption, all beside a picture of its own, with the size it is set in. */
+    const captionsOf = async (...captions: [lines: string[], size: number][]): Promise<string[]> => {
+      const print: [number, number, string][][] = [...PRINT.map((lines) => [...lines]), ...captions.map(([lines]) => lines.map((line, i): [number, number, string] => [100, 275 + 12 * i, line]))];
+      const spec = book({
+        stories: Object.fromEntries(captions.map(([lines, size], i) => [`c${i}`, lines.map((line) => para(line, { size })).join("")])),
+        items: captions.flatMap((_, i) => [{ page: 3 + i, box: BOX, file: `${i}.jpg`, id: `p${i}` }, { page: 3 + i, box: [100, 265, 300, 310] as typeof BOX, story: `c${i}` }]),
+      });
+      const { html } = await make({ ...spec, pages: 3 + captions.length }, fakePdf(print, { images: Object.fromEntries(captions.map((_, i) => [4 + i, [{ box: BOX, size: [900, 900] as [number, number] }]])) }));
+      return [...html.join("").matchAll(/<p class="caption">(.*?)<\/p>/g)].map(([, said]) => said!.replace(/<[^>]*>/g, ""));
+    };
+    const SMALLER = ["清晨的木橋", "黃昏的榕樹", "渡口的燈塔"].map((line): [string[], number] => [[line], 7]);
+    const LEAD = "多年以後，牧人仍然記得那天的鐘聲。";
+    it("are of the text where they are as large as it is, in a book whose captions are smaller", async () => {
+      const body = 10;
+      expect(await captionsOf(...SMALLER, [[LEAD], body])).toEqual(SMALLER.map(([[line]]) => line));
+      // Where captions are set so, they are what they were.
+      expect(await captionsOf([["清晨的木橋"], body], [[LEAD], body])).toEqual(["清晨的木橋", LEAD]);
+    });
+    it("are of the text where they head and list the sources of a chapter", async () => {
+      expect(await captionsOf([["本章參考材料：", "山谷志 377"], 7])).toEqual([]);
+      // Nor are they where others tell how captions are set.
+      expect(await captionsOf(...SMALLER, [["本章參考材料：", "山谷志 377"], 7])).toEqual(SMALLER.map(([[line]]) => line));
+      expect(await captionsOf([["資料來源：山谷志", "清晨的木橋"], 7])).toEqual(["資料來源：山谷志", "清晨的木橋"]);
+    });
   });
 
   it("sees text that starts beside a picture and runs over it", async () => {
@@ -996,6 +1090,16 @@ describe("checkIdml", () => {
       spec.items = [...spec.items.map((one) => (one.page === 1 ? { ...one, box: [40, 320, 360, 540] as [number, number, number, number] } : one)), { page: 1, box: [100, 80, 300, 300], file: "a.jpg" }];
       const { html } = await make(spec, fakePdf([at(0, 3, 80), at(3, 6, 340), []], { images: { 2: [{ box: [100, 80, 300, 300], size: [900, 900] }] } }), [{ index: 0, role: "h1" }, { index: 5, role: "h1" }]);
       expect(html.map((one) => [one.includes("image_001"), one.includes("河水流過了田野")])).toEqual([[true, true], [false, false]]);
+    });
+
+    it("reads what stands across the page under upright text after all of that, though its frame goes on past it", async () => {
+      const lines = [LINES[0]!, LINES[1]!, LINES[2]!];
+      const down = (text: string, x: number, y: number): [number, number, string][] => [...text].map((letter, i) => [x, y + i * 10, letter]);
+      const spec = book({ body: lines.map((line) => para(line)).join("").replace("<ParagraphStyleRange", '<StoryPreference StoryOrientation="Vertical"/><ParagraphStyleRange'), stories: { source: para("資料來源：山谷志") } });
+      spec.items = [...spec.items.map((one) => ({ ...one, box: [40, 60, 360, 540] as [number, number, number, number] })), { page: 0, box: [40, 400, 240, 420], story: "source" }];
+      const print = [[...down(lines[0]!, 350, 80), ...down(lines[1]!, 200, 80), ...down(lines[2]!, 60, 80), [40, 412, "資料來源：山谷志"]], [], []] as [number, number, string][][];
+      const read = await readIdml({ idml: await makeIdml(spec), pdf: fakePdf(print) });
+      expect(read.paragraphs.map(textOf).filter(Boolean)).toEqual([...lines, "資料來源：山谷志"]);
     });
 
     it("matches a note after hidden words, and one hidden with its reference", async () => {

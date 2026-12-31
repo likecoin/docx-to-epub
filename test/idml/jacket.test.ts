@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addressIn, jacketChapters, jacketItems, jacketTexts, isPreface, namesIn, withoutJacket, type JacketStory } from "../../src/idml/jacket.js";
+import { addressIn, jacketChapters, jacketItems, jacketTexts, isPreface, namesIn, unchosenItems, withoutJacket, type JacketStory } from "../../src/idml/jacket.js";
 import { textOf } from "../../src/idml/stories.js";
 import type { LeftOut, StoryPara } from "../../src/idml/types.js";
 import { LINES as SHORT } from "../helpers/make-book.js";
@@ -81,6 +81,19 @@ describe("the chapters of a jacket", () => {
   it("are no longer left out, but for a second copy", () => {
     const left = ["周岸", LINES[1]!, "周岸"].map((text): LeftOut => ({ reason: "not-in-pdf", text, page: "i" }));
     expect(withoutJacket(left, all.filter(({ id }) => id === "li"))).toEqual([{ reason: "not-in-pdf", text: "周岸", page: "i" }]);
+  });
+
+  it("are told of where nobody chose them, called only what the jacket calls them", () => {
+    const own = [["a", "作者簡介", "林溪", `${LINES[1]}。`], ["b", "林溪", `${LINES[2]}。`]].map(([id, ...lines]) => ({ id: id!, page: "ii", text: lines.join("\n"), paragraphs: paras(...lines) }));
+    const [item, ...more] = unchosenItems(own, []);
+    expect(more).toEqual([]);
+    expect(item).toMatchObject({ level: "yellow", code: "jacket-left-out" });
+    expect(item!.message).toContain("有 2 段");
+    const [first, second] = item!.detail!.split("\n");
+    expect(first).toMatch(/^INDD 第 ii 頁（書衣稱為「作者簡介」）：「林溪 /);
+    expect(second).toMatch(/^INDD 第 ii 頁：「林溪 /);
+    expect(unchosenItems(own, [own[0]!])[0]!.message).toContain("有 1 段");
+    expect(unchosenItems(own, own)).toEqual([]);
   });
 
   it("come before the first chapter and after the prefaces", () => {

@@ -203,12 +203,13 @@ describe("pages that the PDF lacks", () => {
       }),
       pdf: fakePdf(pdf),
     });
-    return { said: book.paragraphs.map(textOf), left: book.leftOut.map(({ reason, text }) => [reason, text]), differ: book.report.find(({ code }) => code === "versions-differ") };
+    return { said: book.paragraphs.map(textOf), left: book.leftOut.map(({ reason, text }) => [reason, text]), differ: book.report.find(({ code }) => code === "versions-differ"), kept: book.keptPages };
   };
   const text = all.slice(0, 9).map(sheet);
 
   it("are left out where they are a cover with its spine", async () => {
-    const { said, left, differ } = await front([[[40, 80, own[2]!]], ...text], { 1: 30 });
+    const { said, left, differ, kept } = await front([[[40, 80, own[2]!]], ...text], { 1: 30 });
+    expect(kept).toEqual([]);
     expect(left).toEqual([["not-in-pdf", own[0]], ["not-in-pdf", own[1]]]);
     expect(said[0]).toBe(own[2]);
     expect(differ).toBeUndefined();
@@ -216,9 +217,10 @@ describe("pages that the PDF lacks", () => {
 
   it("are kept and told of where they are as any other, however little they say", async () => {
     // The PDF has the first two pages, but not the next, so that most are one page off.
-    const { said, left, differ } = await front([[[40, 80, own[0]!]], [[40, 80, own[1]!]], ...text], {});
+    const { said, left, differ, kept } = await front([[[40, 80, own[0]!]], [[40, 80, own[1]!]], ...text], {});
     expect(left).toEqual([]);
     expect(said.slice(0, 3)).toEqual(own);
+    expect(kept).toEqual([0]);
     expect(differ).toMatchObject({ level: "yellow", detail: expect.stringContaining("INDD 第 1 頁在 PDF 沒有") });
   });
 });

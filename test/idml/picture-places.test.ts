@@ -123,6 +123,13 @@ describe("where a picture goes among the text", () => {
     expect(out.map((para) => (para.isPicture ? "圖" : textOf(para))).join(" ")).toBe("甲 圖 說 q 圖 說 p 乙");
   });
 
+  it("stays ahead of one of the next page that has no text to go by", () => {
+    const { paragraphs, printed } = page([["章", 300, 60, { size: 18 }], ["甲", 270, 60]], [box(240, 40, 360, 560)], { isVertical: true });
+    const known = new Map([["p", { id: "p", page: 0, pages: [0, 1], box: box(-400, 20, 230, 580) }], ["q", { id: "q", page: 1, pages: [1], box: box(20, 20, 380, 580) }]].map(([id, own]) => [id as string, own as Graphic]));
+    const out = settlePictures([pictureOf(known.get("p")!), ...paragraphs, pictureOf(known.get("q")!)], known, pictureOf, printed);
+    expect(out.map((para) => para.inlines.map((one) => (one.kind === "graphic" ? one.id : "")).join("") + textOf(para)).join(" ")).toBe("章 甲 p q");
+  });
+
   it("is where it is printed and not where it is anchored, unless that is the same", () => {
     const anchored = (at: number): Spot[] => TEXT.map((one, i) => (i === at ? [one[0], one[1], one[2], { ...one[3], inlines: [picture("p"), words(one[0])] }] : one) as Spot);
     expect(settled(page(anchored(0)), { p: box(40, 400, 360, 500) }, true)).toBe("甲 小節 乙 [p]");

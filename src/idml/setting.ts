@@ -358,7 +358,8 @@ function settingOf(para: BookPara, usual: Usual): Setting {
   const hanging = here ?? -look.first / letter;
   // What a line is set in by spaces counts once, and the spaces go.
   const isVerseLine = isVerse && Math.abs(look.left - usual.left) < HALF * usual.size;
-  const inset = isVerseLine ? 0 : (look.left + (here === undefined && (isHanging || isWhole) ? look.first : 0) - usual.left) / usual.size;
+  // One set in to a letter of its first line has that line where the file does, and the others further in.
+  const inset = isVerseLine ? 0 : (look.left + (isHanging || isWhole ? look.first : 0) - usual.left) / usual.size;
   const isSetIn = !align && inset >= SET_IN;
   if (isVerseLine) classes.push(`m-left-${inSteps(usual.verses!.get(para)!, 1, 1, 4)}em`);
   if (isSetIn) {

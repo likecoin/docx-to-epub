@@ -16,3 +16,15 @@ export const unspaced = (text: string): string => text.normalize("NFKC").replace
 export const plainDigits = (text: string): string => text.replace(/[０-９]/g, (digit) => String.fromCharCode(digit.charCodeAt(0) - 0xfee0));
 /** What has a letter to it, and is not only spaces and signs. */
 export const HAS_LETTERS = /[\p{L}\p{N}]/u;
+
+/** The share of the longer of two names that both have, whatever the order, and the letters that only one has. */
+export function compareLetters(one: string, other: string): { shared: number; left: string[] } {
+  const [own, left] = [[...one], [...other]];
+  const longest = Math.max(own.length, left.length, 1);
+  const only = own.filter((letter) => {
+    const at = left.indexOf(letter);
+    if (at >= 0) left.splice(at, 1);
+    return at < 0;
+  });
+  return { shared: (own.length - only.length) / longest, left: [...only, ...left] };
+}

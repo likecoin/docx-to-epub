@@ -1,8 +1,7 @@
 import type { ReportItem } from "../types.js";
 import { CONTENTS, DASH, NAMES, PAGE_NUMBER, SPREAD, closedUp, isLatinGap, isMatter, isNamedBeside, nameAfterNumber, numberApart, notWide, withoutMarks, withSecondLine, signedEntry } from "./headings.js";
-import { plainDigits } from "../text/letters.js";
+import { compareLetters, indexAfter, plainDigits } from "../text/letters.js";
 import { append } from "./lists.js";
-import { indexAfter } from "../text/letters.js";
 import { hanOf, lettersOf } from "./print.js";
 import type { IdmlBook } from "./read.js";
 import { withoutSigns } from "./signs.js";
@@ -95,13 +94,7 @@ const LIKE = { letters: 4, share: 0.9 };
 /** Whether two names have nearly the same letters, in any order. */
 function isLike(one: string, other: string): boolean {
   if (Math.min(one.length, other.length) < LIKE.letters) return false;
-  const rest = [...one];
-  const shared = [...other].filter((letter) => {
-    const at = rest.indexOf(letter);
-    if (at >= 0) rest.splice(at, 1);
-    return at >= 0;
-  });
-  return shared.length >= LIKE.share * Math.max(one.length, other.length);
+  return compareLetters(one, other).shared >= LIKE.share;
 }
 /** Lines this near, in letters, are beside each other. */
 const SAME_LINE = 0.7;

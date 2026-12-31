@@ -4,7 +4,7 @@ import { isMatter } from "./headings.js";
 import type { Layout } from "./layout.js";
 import { PLAIN, typed } from "./marks.js";
 import { gramsOf, lettersOf, uncovered } from "./print.js";
-import { textOf } from "./stories.js";
+import { excerpt, textOf } from "./stories.js";
 import { isBetweenWords } from "./typeset.js";
 import type { Box, Inline, LeftOut, StoryPara } from "./types.js";
 
@@ -166,13 +166,16 @@ function byPerson(paragraphs: StoryPara[]): StoryPara[][] {
   return parts;
 }
 
+/** Whether the first of some paragraphs is what the jacket calls the others. */
+const isTitled = ([first, ...rest]: StoryPara[]): boolean => !!first && rest.length > 0 && TITLED.test(textOf(first).trim());
+
 /** The chapters of the texts that were asked for, by what each was said to be. */
 export function jacketChapters(texts: JacketText[], chosen: Readonly<Record<string, JacketKind>>, language?: string): JacketChapter[] {
   return JACKET_KINDS.flatMap((kind) => {
     const own = texts.filter(({ id }) => chosen[id] === kind).map(({ paragraphs }) => paragraphs);
     if (!own.length) return [];
     const said = textOf(own[0]![0]!).trim();
-    const isPrinted = TITLED.test(said) && own.flat().length > 1;
+    const isPrinted = isTitled(own.flat());
     if (isPrinted) own[0] = own[0]!.slice(1);
     const parts = (kind === "author" || kind === "translator" ? own.flatMap(byPerson) : own).map((part) => part.map(joinedLines)).filter(({ length }) => length);
     return [{ kind, title: isPrinted ? said.replace(/^[\s【〔［[]+|[\s】〕］\]：:]+$/g, "") : kindTitle(kind, language), isPrinted, parts }];
@@ -194,6 +197,20 @@ export function jacketItems(chapters: JacketChapter[], chosen: JacketText[]): Re
   }, ...(chosen.some(({ paragraphs }) => { const text = wordsOf(paragraphs); return CODE.test(text) && !HAS_ADDRESS.test(text); }) ? [{
     level: "yellow" as const, code: "jacket-code-lost", message: "書衣文字提到二維碼，但沒有收入二維碼或網址，讀者無從查閱，請補上網址或圖片。",
   }] : [])];
+}
+
+/** Tells of the texts of the jacket that did not go in, for someone to say whether they are to; what each is called only as the jacket calls it. */
+export function unchosenItems(texts: JacketText[], chosen: JacketText[]): ReportItem[] {
+  const own = texts.filter((one) => !chosen.includes(one));
+  if (!own.length) return [];
+  return [{
+    level: "yellow", code: "jacket-left-out", message: `書衣有 ${own.length} 段文字，內頁沒有，也沒有放入 EPUB。如有作者簡介或內容簡介，請決定要不要補回`,
+    detail: own.map(({ page, paragraphs, text }) => {
+      const said = textOf(paragraphs[0]!).trim();
+      const isNamed = isTitled(paragraphs);
+      return `INDD 第 ${page} 頁${isNamed ? `（書衣稱為${excerpt(said)}）` : ""}：${excerpt(wordsOf(isNamed ? paragraphs.slice(1) : paragraphs))}，共 ${text.length} 字`;
+    }).join("\n"),
+  }];
 }
 
 /** What is left out of the book once these texts of the jacket are in; a second copy of one still is. */
