@@ -540,13 +540,14 @@ describe("a book from InDesign", () => {
   describe("words beside a picture", () => {
     const BOX: [number, number, number, number] = [100, 200, 300, 260];
     /** A page for each caption, all beside a picture of its own, with the size it is set in. */
-    const captionsOf = async (...captions: [lines: string[], size: number][]): Promise<string[]> => {
+    const captionsOf = async (...captions: [lines: string[], size: number, isBare?: true | "crossed"][]): Promise<string[]> => {
       const print: [number, number, string][][] = [...PRINT.map((lines) => [...lines]), ...captions.map(([lines]) => lines.map((line, i): [number, number, string] => [100, 275 + 12 * i, line]))];
       const spec = book({
         stories: Object.fromEntries(captions.map(([lines, size], i) => [`c${i}`, lines.map((line) => para(line, { size })).join("")])),
-        items: captions.flatMap((_, i) => [{ page: 3 + i, box: BOX, file: `${i}.jpg`, id: `p${i}` }, { page: 3 + i, box: [100, 265, 300, 310] as typeof BOX, story: `c${i}` }]),
+        items: captions.flatMap(([, , isBare], i) => [...(isBare === true ? [] : [{ page: 3 + i, box: BOX, file: `${i}.jpg`, id: `p${i}` }]),
+          ...(isBare === "crossed" ? [{ page: 3 + i, box: [90, 190, 200, 250] as typeof BOX, file: `x${i}.jpg`, id: `x${i}` }] : []), { page: 3 + i, box: [100, 265, 300, 310] as typeof BOX, story: `c${i}` }]),
       });
-      const { html } = await make({ ...spec, pages: 3 + captions.length }, fakePdf(print, { images: Object.fromEntries(captions.map((_, i) => [4 + i, [{ box: BOX, size: [900, 900] as [number, number] }]])) }));
+      const { html } = await make({ ...spec, pages: 3 + captions.length }, fakePdf(print, { images: Object.fromEntries(captions.flatMap(([, , isBare], i) => (isBare ? [] : [[4 + i, [{ box: BOX, size: [900, 900] as [number, number] }]]]))) }));
       return [...html.join("").matchAll(/<p class="caption">(.*?)<\/p>/g)].map(([, said]) => said!.replace(/<[^>]*>/g, ""));
     };
     const SMALLER = ["清晨的木橋", "黃昏的榕樹", "渡口的燈塔"].map((line): [string[], number] => [[line], 7]);
@@ -563,6 +564,53 @@ describe("a book from InDesign", () => {
       expect(await captionsOf(...SMALLER, [["本章參考材料：", "山谷志 377"], 7])).toEqual(SMALLER.map(([[line]]) => line));
       expect(await captionsOf([["資料來源：山谷志", "清晨的木橋"], 7])).toEqual(["資料來源：山谷志", "清晨的木橋"]);
     });
+    it("are of the text where the book has the same heading on more pages with no picture", async () => {
+      const [asked, bare] = [["想一想", "鐘聲為甚麼停了？"], ["木橋通向哪裏？", "漁網是誰的？", "燈塔幾時亮？"].map((line): [string[], number, true] => [["想一想", line], 7, true])];
+      expect(await captionsOf([asked, 7], ...bare)).toEqual([]);
+      // Too few pages tell of it.
+      expect(await captionsOf([asked, 7], ...bare.slice(1))).toEqual(asked);
+      // Beside pictures as often, it is how captions begin.
+      expect(await captionsOf([asked, 7], [asked, 7], [asked, 7], ...bare)).toHaveLength(6);
+      // Nor do those beside a picture that is left out, here as another lies on it.
+      expect(await captionsOf([asked, 7], ...bare.map(([lines, size]): [string[], number, "crossed"] => [lines, size, "crossed"]))).toEqual(asked);
+      // One line by itself, such as a name, heads nothing.
+      expect(await captionsOf([["想一想"], 7], ...bare.map(([, size]): [string[], number, true] => [["想一想"], size, true]))).toEqual(["想一想"]);
+    });
+  });
+
+  it("has a small code to scan on each of its pages, but no other picture that is on as many", async () => {
+    const [box, unit] = [[300, 500, 350, 550], 2] as const;
+    const ring = (x: number, y: number): boolean => x >= 0 && y >= 0 && x < 7 && y < 7 && (x % 6 === 0 || y % 6 === 0 || (x > 1 && x < 5 && y > 1 && y < 5));
+    const isDark = (x: number, y: number): boolean => [[0, 0], [18, 0], [0, 18]].some(([left, top]) => x >= left! - 1 && y >= top! - 1 && x < left! + 8 && y < top! + 8)
+      ? ring(x, y) || ring(x - 18, y) || ring(x, y - 18) : (x * 7 + y * 13 + x * y) % 5 < 2;
+    const makeOf = async (isInk: (x: number, y: number) => boolean, more: Partial<BookSpec> = {}, pages = [0, 1, 2]): ReturnType<typeof make> => {
+      const pdf = fakePdf(PRINT, { images: Object.fromEntries(pages.map((page) => [page + 1, [{ box: [...box], size: [300, 300] as [number, number] }]])) });
+      const drawn = new Map<number, ReturnType<typeof pdf.render>>();
+      const paint = (scale: number): ReturnType<typeof pdf.render> => paintedRender((x, y) => {
+        const [across, down] = [x / scale - box[0], y / scale - box[1]].map((one) => Math.floor(one / unit)) as [number, number];
+        if (x / scale < 100 && x / scale > 40 && y / scale < 530 && y / scale > 480) return [200, x % 200, y % 200];
+        return across >= 0 && down >= 0 && across < 25 && down < 25 && isInk(across, down) ? [0, 0, 0] : [255, 255, 255];
+      })(1, scale);
+      // Every page looks the same, and takes long to draw.
+      const render: typeof pdf.render = async (_, scale) => {
+        drawn.set(scale, drawn.get(scale) ?? paint(scale));
+        const { data, ...size } = await drawn.get(scale)!;
+        return { ...size, data: data.slice() };
+      };
+      return make(book({ ...more, items: [...(more.items ?? []), ...pages.map((page): ItemSpec => ({ page, box: [...box], file: "a.png", id: `p${page}` }))] }), { ...pdf, render, renderWithout: render });
+    };
+    const countOf = async (...given: Parameters<typeof makeOf>): Promise<number> => (await makeOf(...given)).built.counts.pictures;
+    expect(await countOf(isDark)).toBe(3);
+    expect(await countOf((x, y) => (x + y) % 3 === 0)).toBe(0);
+    // It is told by any of them that shows all of it, as one may be cut by its page.
+    const cut: ItemSpec = { page: 0, box: [380, 20, 430, 70], file: "a.png", id: "cut" };
+    expect(await countOf(isDark, { items: [cut] })).toBeGreaterThanOrEqual(3);
+    // A small signature on its page is as small as ever.
+    const seal: ItemSpec = { page: 0, box: [40, 480, 100, 530], file: "b.png", id: "seal" };
+    expect((await makeOf(isDark, { items: [seal] })).html.join("").match(/<img class="fit wide-/g)).toHaveLength(4);
+    // A line beside it is of it, and a box of more is of the page.
+    const captions = async (...lines: string[]): Promise<number> => (await makeOf(isDark, { stories: { box: lines.map((line) => para(line)).join("") }, items: [{ page: 0, box: [200, 505, 295, 545], story: "box" }] })).html.join("").split('<p class="caption">').length - 1;
+    expect([await captions("掃一掃"), await captions("想一想", "鐘聲為甚麼停了？")]).toEqual([1, 0]);
   });
 
   it("sees text that starts beside a picture and runs over it", async () => {

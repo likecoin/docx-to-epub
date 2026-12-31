@@ -179,6 +179,8 @@ export interface Graphic {
   isFigure?: true;
   /** Whether the file placed in it was given a quarter turn there: the top of what it shows is then to the right or the left, unless that is how it was put upright. */
   turn?: "left" | "right";
+  /** Whether it is a code to scan that is on many pages, and so adorns none. */
+  isRepeatedCode?: true;
   /** The name of the file it was placed from. */
   file: string;
   /** What tells that file from others of its name; none for what was pasted in. */

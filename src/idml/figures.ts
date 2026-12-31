@@ -146,7 +146,7 @@ export function smallPictures(book: IdmlBook, images: ReadonlyMap<string, ImageR
     out.set(href, { width: Math.max(1, Math.round((width / size) * 2) / 2), side: left <= NEAR && right >= FAR ? "left" : right <= NEAR && left >= FAR ? "right" : null });
   };
   const own = plates.filter(({ isTable }) => !isTable);
-  const pages = [...images.keys()].flatMap((id) => { const one = book.pictures.get(id); return one && !one.isInText ? one.pages : []; }).concat(own.map(({ page }) => page));
+  const pages = [...images.keys()].flatMap((id) => { const one = book.pictures.get(id); return one && !one.isInText && !one.isRepeatedCode ? one.pages : []; }).concat(own.map(({ page }) => page));
   const counts = new Map<number, number>();
   for (const page of pages) counts.set(page, (counts.get(page) ?? 0) + 1);
   const isAlone = (page: number): boolean => counts.get(page) === 1;

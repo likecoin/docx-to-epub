@@ -8,6 +8,8 @@ import { notesOf, textOf, type Stories } from "./stories.js";
 import type { Box, Graphic, StoryPara } from "./types.js";
 import { REPEATED, sizeOf, sortLeftovers, unfoundPages, type Leftovers, type Mark, type Split } from "./untold.js";
 import { isBare } from "./whole-pages.js";
+import { cropped, scaled } from "./capture.js";
+import { isCode, isSquare } from "./codes.js";
 
 type Reason = "not-in-pdf" | "spread" | "full-page" | "text-over" | "composite" | "decoration" | "tiny";
 
@@ -114,6 +116,34 @@ export function resetPictures({ layout, print, offset, found }: { layout: Layout
   return out;
 }
 
+/** Drawn at so many pixels to the point, the squares of a small code are told apart. */
+const CODE_SCALE = 6;
+
+/** Whether both sides are so short that it is an ornament. */
+const isTiny = ({ x0, y0, x1, y1 }: Box): boolean => x1 - x0 < TINY && y1 - y0 < TINY;
+
+/** Marks the pictures on so many pages that they would be taken to adorn them, but are codes to scan, as a reader needs them wherever they are. */
+export async function markCodes({ layout, print, offset }: { layout: Layout; print: PrintedPage[]; offset: number }, draw: (number: number, scale: number) => Promise<Raster>): Promise<void> {
+  const placesOf = new Map<string, Graphic[]>();
+  for (const one of layout.graphics) if (one.source) append(placesOf, one.source, one);
+  /** Those that may be codes, by the page one of them is on, as each page takes much memory. */
+  const maybe = new Map<number, { all: Graphic[]; box: Box }[]>();
+  for (const all of placesOf.values()) {
+    if (new Set(all.map(({ page }) => page)).size < REPEATED) continue;
+    const one = all.find(({ page, box }) => {
+      const { width, height } = layout.pages[page]!;
+      const isWhole = box.x0 >= 0 && box.y0 >= 0 && box.x1 <= width && box.y1 <= height;
+      return print[page + offset] && isWhole && isSquare(box) && !isTiny(box) && areaOf(box) < SMALL * width * height;
+    });
+    if (one) append(maybe, one.page, { all, box: one.box });
+  }
+  for (const [page, own] of maybe) {
+    const { number, left, top } = print[page + offset]!;
+    const raster = await draw(number, CODE_SCALE);
+    for (const { all, box } of own) if (isCode(cropped(raster, scaled(shifted(box, left, top), CODE_SCALE)))) for (const one of all) one.isRepeatedCode = true;
+  }
+}
+
 /** Tells the pictures that stand on their own, which can be cut out of the PDF, from all that take judgement. */
 export function sortPictures({ layout, print, offset, stories, flow = [], isHidden = (): boolean => false, isInCaption = (): boolean => false, isPhoto = (): boolean => false, reset = new Map() }: { reset?: ReadonlyMap<string, Graphic>; layout: Layout; print: PrintedPage[]; offset: number; stories: Stories; isHidden?: (page: number, i: number) => boolean; isInCaption?: (page: number, i: number) => boolean; isPhoto?: (page: number, box: Box) => boolean; flow?: { story: string; page: number; place: Place | null; inlines: StoryPara["inlines"] }[] }): { single: Graphic[]; skipped: SkippedPicture[] } {
   const single: Graphic[] = [];
@@ -183,8 +213,8 @@ export function sortPictures({ layout, print, offset, stories, flow = [], isHidd
     const reason: Reason | null =
       !printed ? "not-in-pdf"
       : !areJoined(layout, parts.map(({ on }) => on)) || parts.some(({ on }) => !print[on + offset]) ? "spread"
-      : (pagesOf.get(source ?? "")?.size ?? 0) >= REPEATED && areaOf(visible) < SMALL * width * height ? "decoration"
-      : visible.x1 - visible.x0 < TINY && visible.y1 - visible.y0 < TINY ? "tiny"
+      : (pagesOf.get(source ?? "")?.size ?? 0) >= REPEATED && areaOf(visible) < SMALL * width * height && !graphic.isRepeatedCode ? "decoration"
+      : isTiny(visible) ? "tiny"
       // One over a whole spread with no words on it is there to be seen, but a page may have a ground alone, and so may a spread that shares it.
       : areaOf(visible) >= FULL_PAGE * width * height && !(isSpread && (!source || pagesOf.get(source)!.size === 1)) ? "full-page"
       : hasText ? "text-over"

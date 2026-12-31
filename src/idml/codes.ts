@@ -21,9 +21,12 @@ interface Corner {
   count: number;
 }
 
+/** Whether a box is as nearly square as a code is. */
+export const isSquare = ({ x0, y0, x1, y1 }: Box): boolean => Math.max(x1 - x0, y1 - y0) <= SQUARE * Math.min(x1 - x0, y1 - y0);
+
 /** Whether a picture is a QR code, told by the three squares in its corners. */
 export function isCode({ data, width, height }: Raster): boolean {
-  if (!width || !height || Math.max(width, height) > SQUARE * Math.min(width, height)) return false;
+  if (!width || !height || !isSquare({ x0: 0, y0: 0, x1: width, y1: height })) return false;
   const isDark = (x: number, y: number): boolean => {
     const i = (y * width + x) * 4;
     return data[i]! + data[i + 1]! + data[i + 2]! < 384;

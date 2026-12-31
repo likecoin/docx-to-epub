@@ -14,6 +14,8 @@ const ROMANS = new Map(Array.from({ length: 100 }, (_, i) => [numberText(i + 1, 
 const SIGNS = [[0x2160, 12], [0x2170, 12], [0x2460, 20]] as const;
 /** Of the lines under numbers, this share that ask tell the numbers are of questions. */
 const ASKED = 0.5;
+/** The number of a chapter is larger than the text by more than this, as that of a question is not. */
+const LARGER = 1.5;
 /** A line under a number is of the text at its size, or this near to it. */
 const NEAR_TEXT = 0.08;
 
@@ -56,6 +58,7 @@ export function settleSectionNumbers(infos: ParaInfo[], paragraphs: BookPara[], 
   const isText = (info: ParaInfo | undefined): boolean => !!info && !info.headingLevel && !info.inTable && !isOut(info.index) && numberAt(info.index) === null && Math.abs((info.fontSizePt ?? body) - body) <= NEAR_TEXT * body && String(info.bold) === bold;
   type Run = { at: number; n: number; way: string; level: Level; isAsked: boolean; isOverText: boolean; isOverName: boolean }[];
   const runs: Run[] = [];
+  const keyOf = (run: Run): string => `${run[0]!.way}|${run[0]!.level}|${run.every(({ isOverName }) => isOverName)}`;
   /** The titles that a line is under, each with the numbers under it by how they are written. */
   const over: { level: number; own: Map<string, Run> }[] = [];
   texts.forEach((info, i) => {
@@ -76,31 +79,47 @@ export function settleSectionNumbers(infos: ParaInfo[], paragraphs: BookPara[], 
     // One over an epigraph or a title counts too, where it is the next.
     const isOverName = headingLevel > 0 && next?.headingLevel === headingLevel;
     const before = parent.own.get(number.way) ?? [];
-    if (!isOverText && number.n !== (before.at(-1)?.n ?? 0) + 1 && !(isOverName && before.every((one) => one.isOverName))) return;
+    const level = Math.min(DEEPEST, parent.level + 1) as Level;
+    const one = { at, ...number, level, isAsked: /[？?]\s*$/.test(next?.text ?? ""), isOverText, isOverName };
+    // What is under it is no plain text, such as a line in bold, so only the numbers before it can tell what it is.
+    if (!isOverText && number.n !== (before.at(-1)?.n ?? 0) + 1 && !(isOverName && before.every((one) => one.isOverName))) {
+      runs.push([{ ...one, isOverName: false }]);
+      return;
+    }
     let run = parent.own.get(number.way);
     if (!run) {
       run = [];
       parent.own.set(number.way, run);
       runs.push(run);
     }
-    run.push({ at, ...number, level: Math.min(DEEPEST, parent.level + 1) as Level, isAsked: /[？?]\s*$/.test(next?.text ?? ""), isOverText, isOverName });
+    run.push(one);
   });
   const sections = new Set<number>();
   const unsure: number[] = [];
   /** The runs that go on from one chapter to the next, by how they are written. */
   const latest = new Map<string, Run>();
+  const continued = new Set<Run>();
   const chains: Run[] = [];
   for (const all of runs) {
     const sure = all.filter(({ isOverText }) => isOverText);
     // Those with a name right after them are one title each with it, and only their order is looked at.
     const own = sure.length * 2 > all.length || all.every(({ isOverName }) => isOverName) ? all : sure;
-    if (!own.length) continue;
-    if (own.filter(({ isAsked }) => isAsked).length > own.length * ASKED) continue;
+    if (!own.length || own.filter(({ isAsked }) => isAsked).length > own.length * ASKED) {
+      // One by itself that goes on from those of chapter after chapter before, and is as large, is of them; over a question, only where it is larger than the text.
+      const [one] = all;
+      const before = latest.get(keyOf([{ ...one!, isOverName: false }]));
+      const last = before?.at(-1);
+      const size = infos[one!.at]!.fontSizePt;
+      if (all.length === 1 && before && last && continued.has(before) && one!.at > last.at && last.n + 1 === one!.n && size === infos[last.at]!.fontSizePt && (!own.length || (size ?? 0) > LARGER * body)) before.push(one!);
+      continue;
+    }
     // Numbers with names go on from no bare ones.
-    const key = `${own[0]!.way}|${own[0]!.level}|${own.every(({ isOverName }) => isOverName)}`;
+    const key = keyOf(own);
     const chain = latest.get(key);
-    if (chain && chain.at(-1)!.n + 1 === own[0]!.n) chain.push(...own);
-    else {
+    if (chain && chain.at(-1)!.n + 1 === own[0]!.n) {
+      chain.push(...own);
+      continued.add(chain);
+    } else {
       latest.set(key, own);
       chains.push(own);
     }

@@ -8,9 +8,9 @@ import { fakePdf, makeIdml, para } from "../helpers/make-idml.js";
 
 const LINES = ["晨霧籠罩山谷，牧人趕着羊群走過木橋，孩子在後面數着鐘聲。", "細雨落在屋簷，孩子數着鐘聲等候天亮，船夫收起了漁網。", "林間小路通向湖邊，船夫收起了漁網，燈塔的光掃過海面。"];
 const STYLES = `<ParagraphStyle Self="ParagraphStyle/c" Name="c" Justification="CenterAlign"/><ParagraphStyle Self="ParagraphStyle/h2" Name="標題2"/><ParagraphStyle Self="ParagraphStyle/h3" Name="標題3" SpaceAfter="12"/>`;
-/** Each line of a page: "#" before a title, "@" before one set in the middle, "=" before one in a style of titles, "+" before one that is larger too, "~" before one with room under it. */
+/** Each line of a page: "#" before a title, "@" before one set in the middle, "=" before one in a style of titles, "+" before one that is larger too, "~" before one with room under it, "^" before one in the middle that is smaller, "!" before one there that is far larger. */
 async function make(pages: string[][]): Promise<{ read: IdmlBook; pdf: ReturnType<typeof fakePdf> }> {
-  const set = (line: string): [string, { style?: string; size?: number }] => (line[0] === "#" ? [line.slice(1), { size: 20 }] : line[0] === "@" ? [line.slice(1), { style: "c" }] : line[0] === "=" ? [line.slice(1), { style: "h2" }] : line[0] === "+" ? [line.slice(1), { style: "h2", size: 16 }] : line[0] === "~" ? [line.slice(1), { style: "h3" }] : [line, {}]);
+  const set = (line: string): [string, { style?: string; size?: number }] => (line[0] === "#" ? [line.slice(1), { size: 20 }] : line[0] === "!" ? [line.slice(1), { style: "c", size: 30 }] : line[0] === "^" ? [line.slice(1), { style: "c", size: 9 }] : line[0] === "@" ? [line.slice(1), { style: "c" }] : line[0] === "=" ? [line.slice(1), { style: "h2" }] : line[0] === "+" ? [line.slice(1), { style: "h2", size: 16 }] : line[0] === "~" ? [line.slice(1), { style: "h3" }] : [line, {}]);
   const pdf = fakePdf(pages.map((lines) => lines.map((line, i): [number, number, string] => [40, 80 + i * 30, set(line)[0]])));
   const read = await readIdml({ idml: await makeIdml({ pages: pages.length, styles: STYLES, stories: Object.fromEntries(pages.map((lines, i) => [`s${i}`, lines.map((line) => para(...set(line))).join("")])), items: pages.map((_, page) => ({ page, story: `s${page}`, box: [40, 60, 360, 580] as [number, number, number, number] })) }), pdf });
   return { read, pdf };
@@ -70,6 +70,25 @@ describe("numbers alone over the sections of a chapter", () => {
     expect(warned(read)?.split("\n").map((line) => line.at(-1))).toEqual(["4", "5"]);
     const { contents } = await buildIdmlWith({ book: read, pdf, meta: { title: "書", author: "甲" } as never, options: { splitLevels: [1, 2], navLevel: 2 } }, await nodeImageProcessor());
     expect(contents.map(({ title }) => title)).toEqual(["山谷的燈", "燈下的人", "渡口與漁網", "船上的人", "石塔之夜"]);
+  });
+
+  it("are one after another from chapter to chapter, though what is under some of them is no plain text", async () => {
+    const pages = (third: string[]): string[][] => ["山谷的燈", "渡口與漁網", "石塔之夜", "牧人的歌", "燈塔守望"].map((name, i) => [`#${name}`, ...(i === 2 ? third : [`@${i + 1}`]), LINES[i % 3]!]);
+    const { read } = await make(pages(["@3", "+燈下的人"]));
+    expect(titles(read).filter((one) => /\d$/.test(one))).toEqual(["2 1", "2 2", "2 3", "2 4", "2 5"]);
+    expect([read.sections.size, warned(read)]).toEqual([5, undefined]);
+    // Nor is one that goes on from the numbers of one chapter alone, or stands before the one it would follow.
+    const sizeOf = async (...all: string[][]): Promise<number> => (await make(all)).read.sections.size;
+    expect(await sizeOf(["#山谷的燈", "@1", LINES[0]!, "@2", LINES[1]!, "@3", LINES[2]!], ["#渡口與漁網", "@4", "+燈下的人", LINES[0]!], ["#石塔之夜", LINES[1]!])).toBe(3);
+    expect(await sizeOf(["#山谷的燈", "@1", LINES[0]!], ["#渡口與漁網", "@2", LINES[1]!], ["#石塔之夜", "@3", LINES[2]!, "@5", "+燈下的人", LINES[0]!, "@4", LINES[1]!])).toBe(4);
+    // One out of its order, or as large as no other, is none of them.
+    expect((await make(pages(["@7", "+燈下的人"]))).read.sections.size).toBe(2);
+    expect((await make(pages(["^3", "+燈下的人"]))).read.sections.size).toBe(2);
+  });
+
+  it("are one after another though a question is under some of them, where they are far larger than the text", async () => {
+    const pages = (mark: string): string[][] => ["山谷的燈", "渡口與漁網", "石塔之夜", "牧人的歌", "燈塔守望"].map((name, i) => [`#${name}`, `${mark}${i + 1}`, i === 2 ? "鐘聲為甚麼停了？" : LINES[i % 3]!]);
+    expect([(await make(pages("!"))).read.sections.size, (await make(pages("@"))).read.sections.size]).toEqual([5, 2]);
   });
 
   it("leave those with names as they are, though bare ones of the next chapter go on from them", async () => {

@@ -3,7 +3,7 @@ import type { PdfPictures, PdfSource } from "../tables/pdf.js";
 import type { ParaInfo, ReportItem } from "../types.js";
 import { runningLines } from "./capture.js";
 import { byLook } from "./repeats.js";
-import { CAPTION_GAP, byCaption, captionOf, isShort, resetPictures, wayOf, shownImages, sortPictures, strayPictures, type SkippedPicture, type Stray } from "./pictures.js";
+import { CAPTION_GAP, byCaption, captionOf, gapUnder, isShort, markCodes, resetPictures, wayOf, shownImages, sortPictures, strayPictures, type SkippedPicture, type Stray } from "./pictures.js";
 import { linkTypedNotes } from "./foot.js";
 import { findImprint, imprintOf, namedIn, type Named } from "./imprint.js";
 import { jacketTexts, type JacketStory, type JacketText } from "./jacket.js";
@@ -17,7 +17,7 @@ import { settlePictures } from "./picture-places.js";
 import { pagedContents, type PagedContents } from "./toc.js";
 import { addBanners, settleBanners, tintedPages, type Banners, type Tinted } from "./page-grounds.js";
 import { breakAtTabs, closeLineEnds, joinCutSentences, joinFullLines, joinPartedSentences, joinWithinBrackets, partSources, unjoinedItems, widenDashes, dashItems } from "./typeset.js";
-import { areaOf, around, clipped, fromPdf, holds, overlap, readLayout, shifted, turned, type Layout } from "./layout.js";
+import { areaOf, around, boxOn, clipped, fromPdf, holds, overlap, readLayout, shifted, turned, type Layout } from "./layout.js";
 import { isAddress } from "./addresses.js";
 import { anchoredPictures } from "./anchored.js";
 import { append, mainOf, middleOf, pagesOf } from "./lists.js";
@@ -378,6 +378,7 @@ export async function readIdml({ idml: data, pdf: source, files = [], onPage, si
   unboxFigures(said);
   // They stand where their text does, and are of no frame.
   const inText = anchoredPictures(said, stories.notes, { layout, print, match, isVertical }, found);
+  await markCodes({ layout, print, offset: match.offset }, (number, scale) => over.render(number, scale));
   const { single: sorted, skipped: leftOutPictures } = sortPictures({ layout, print, offset: match.offset, stories, flow: flows.flat(), isHidden, isInCaption: (page, i) => !!captions.get(page)?.has(i) && !foundOn(page)?.hasDrawnMask, isPhoto, reset: resetPictures({ layout, print, offset: match.offset, found }) });
   // From here on their places are known like those of the others.
   layout.graphics.push(...inText);
@@ -386,7 +387,7 @@ export async function readIdml({ idml: data, pdf: source, files = [], onPage, si
   // What only print has is told by what the file has there.
   for (const one of filled) if (!sorted.includes(one)) layout.graphics.splice(layout.graphics.findIndex(({ id }) => id === one.id), 1, one);
   const single = filled.map((graphic) => byCaption(graphic, layout, (page) => placed.get(page) ?? []));
-  for (const graphic of single) append(placed, graphic.page, { box: graphic.box, paragraphs: [pictureOf(graphic)] });
+  for (const graphic of single) append(placed, graphic.page, { box: graphic.box, paragraphs: [pictureOf(graphic)], ...(graphic.isRepeatedCode && { isRepeatedCode: true }) });
   const { paragraphs: ordered, unsure } = inOrder(flows, placed, layout, isVertical, print, stories.vertical);
   const pictures = new Map([...single, ...inText].map((one) => [one.id, one]));
   const paragraphs = settlePictures(ordered, pictures, pictureOf, { layout, print, offset: match.offset, isVertical, upright: stories.vertical });
@@ -902,7 +903,7 @@ function inOrder(flows: BookPara[][], placed: Map<number, Placed[]>, layout: Lay
   const starts = new Map<number, number>();
   const flowStories = new Set(flows.map((flow) => flow[0]!.story));
   const body = commonSize(flows.map((paragraphs) => ({ paragraphs })));
-  const isOfText = textFrames(placed, body);
+  const isOfText = textFrames(placed, layout, body);
   for (const { story, page, box } of layout.frames) {
     if (!flowStories.has(story)) continue;
     if (!boxes.has(page)) boxes.set(page, box);
@@ -1029,19 +1030,36 @@ function bySpot(lines: BookPara[], pictures: Placed[]): Map<Placed, BookPara[]> 
 const SOURCES = /^\s*(?:本[章篇節书書]|主要)?\s*(?:參考|参考|徵引|引用)(?:材料|資料|资料|文獻|文献|書目|书目|書籍|书籍)\s*[：:]?\s*$/;
 /** So many captions tell how those of a book are set. */
 const CAPTIONS_TELLING = 3;
+/** So many frames with one heading and no picture by them tell that it is one of the text. */
+const HEADS_TELLING = 3;
 
 const isPictureFrame = ({ paragraphs: [first] }: Placed): boolean => first?.isPicture ?? false;
 
-/** Whether a frame beside a picture is of the text for all that: set as large as it is, in a book whose captions are mostly smaller, or a list of sources. */
-function textFrames(placed: Map<number, Placed[]>, body: number): (one: Placed) => boolean {
+/** A code that is on many pages has a line beside it at most; what is longer there is of the page. */
+const mayName = ({ isRepeatedCode }: Placed, { paragraphs }: Placed): boolean => !isRepeatedCode || paragraphs.length === 1;
+
+/** Whether a frame beside a picture is of the text for all that: set as large as it is, in a book whose captions are mostly smaller, a list of sources, or what the book has under the same heading on other pages, with no picture there. */
+function textFrames(placed: Map<number, Placed[]>, layout: Layout, body: number): (one: Placed) => boolean {
   const isAsText = (one: Placed): boolean => commonSize([one]) >= body;
   const near = new Set([...placed.values()].flatMap((all) => {
     const words = all.filter((one) => !isPictureFrame(one));
-    return all.filter(isPictureFrame).flatMap(({ box }) => captionOf(box, words) ?? []);
+    return all.filter(isPictureFrame).flatMap((picture) => captionOf(picture.box, words.filter((one) => mayName(picture, one))) ?? []);
   }));
   const smaller = [...near].filter((one) => !isAsText(one)).length;
   const areSmaller = body > 0 && smaller >= CAPTIONS_TELLING && smaller * 2 > near.size;
-  return (one) => (areSmaller && isAsText(one)) || (one.paragraphs.length > 1 && SOURCES.test(textOf(one.paragraphs[0]!)));
+  /** Whether a frame stands by any picture of its page, one that is left out too. */
+  const isByPicture = (page: number, one: Placed): boolean => near.has(one)
+    || layout.graphics.filter(({ isRepeatedCode, pages }) => !isRepeatedCode && pages.includes(page)).map((graphic) => boxOn(layout, graphic, page)).some((box) => overlap(box, one.box) <= 0.5 * areaOf(one.box) && gapUnder(box, one.box) !== null);
+  /** The frames of several lines by what they open with, and whether each stands by a picture. */
+  const heads = new Map<string, boolean[]>();
+  const headOf = ({ paragraphs }: Placed): string => (paragraphs.length > 1 ? lettersOf(textOf(paragraphs[0]!)) : "");
+  for (const [page, all] of placed) for (const one of all) if (headOf(one)) append(heads, headOf(one), isByPicture(page, one));
+  const isUsualHead = (one: Placed): boolean => {
+    const own = heads.get(headOf(one)) ?? [];
+    const { length } = own.filter((isBy) => !isBy);
+    return length >= HEADS_TELLING && length * 2 > own.length;
+  };
+  return (one) => (areSmaller && isAsText(one)) || isUsualHead(one) || (one.paragraphs.length > 1 && SOURCES.test(textOf(one.paragraphs[0]!)));
 }
 
 /** Puts the caption of each picture right after it, and one that several share after the last. */
@@ -1054,7 +1072,7 @@ function bindCaptions(own: BookPara[], apart: Placed[], body: number): void {
   for (const isFar of [false, true]) for (const picture of [...bare]) {
     const { box, paragraphs } = picture;
     // What is mostly set larger than the text is a title beside a picture.
-    const caption = captionOf(box, apart.filter((one) => !isPictureFrame(one) && !taken.has(one) && !isLarger(one) && !one.paragraphs.some((para) => para.isOfText)), isFar);
+    const caption = captionOf(box, apart.filter((one) => !isPictureFrame(one) && mayName(picture, one) && !taken.has(one) && !isLarger(one) && !one.paragraphs.some((para) => para.isOfText)), isFar);
     if (!caption) continue;
     bare.delete(picture);
     taken.add(caption);

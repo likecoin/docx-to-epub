@@ -9,6 +9,8 @@ import type { Box, Inline } from "./types.js";
 export interface Placed {
   box: Box;
   paragraphs: BookPara[];
+  /** Whether it is a code to scan that is on many pages. */
+  isRepeatedCode?: true;
 }
 
 /** Which of two frames is read first: from the top, or from the right where text is set vertically. */
