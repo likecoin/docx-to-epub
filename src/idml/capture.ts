@@ -650,14 +650,17 @@ export interface Captured {
   flaws: Map<string, { number: number; isBlank?: boolean; size?: string; isLettered?: boolean }>;
 }
 
+/** The books all of whose pictures were cut out before, which `onPicture` does not tell of again. */
+const allCut = new WeakSet<IdmlBook>();
+
 /**
  * Cuts the pictures out of the PDF as it draws them, never the files inside it,
  * which may be cropped, masked, sliced or in the colours of print.
  */
-export async function capturePictures(book: IdmlBook, pdf: PdfSource, processor: ImageProcessor, onPicture?: (done: number, total: number) => void): Promise<Captured> {
+export async function capturePictures(book: IdmlBook, pdf: PdfSource, processor: ImageProcessor, { onPicture, onDone }: { onPicture?: (at: number, total: number) => void; onDone?: (done: number) => void } = {}): Promise<Captured> {
   const images = new Map<string, ImageRef>();
   const flaws: Captured["flaws"] = new Map();
-  const cut = pageCutter(book, pdf, processor);
+  const cut = pieceCutter(book, pdf, processor);
   const isHeadAlone = ({ page }: Graphic): boolean => headsAt(book, page).some((head) => head.includes(book.print[page + book.match.offset]!.letters));
   /** Whether words or signs of the text reach into a picture that is pixels alone, as a long dash does: "apart" where it can be drawn without them, "mixed" where print has them as one. */
   const besideText = async (graphic: Graphic): Promise<"apart" | "mixed" | null> => {
@@ -678,12 +681,15 @@ export async function capturePictures(book: IdmlBook, pdf: PdfSource, processor:
     }
     return "apart";
   };
-  let done = 0;
+  const isAgain = allCut.has(book);
+  let at = 0;
   for (const [id, graphic] of [...book.pictures].sort(([, a], [, b]) => a.page - b.page)) {
-    onPicture?.(done += 1, book.pictures.size);
+    at += 1;
+    if (!isAgain) onPicture?.(at, book.pictures.size);
     const page = book.print[graphic.page + book.match.offset]!;
     const beside = graphic.isUnderCaption ? "apart" : await besideText(graphic);
     const { data, low: size, isCode: isOne, code, isTurned } = await cut(piecesOf(book, graphic), beside === "apart" ? "all-but-images" : undefined, graphic.isLetter ? "page" : graphic.hasNames ? "labelled" : "picture");
+    onDone?.(at);
     if (!data) {
       flaws.set(id, { number: page.number, isBlank: true });
       continue;
@@ -692,6 +698,7 @@ export async function capturePictures(book: IdmlBook, pdf: PdfSource, processor:
     if (size || isLettered) flaws.set(id, { number: page.number, ...(size && { size }), ...(isLettered && { isLettered }) });
     images.set(id, { ...pictureFile(images.size + 1, data), ...(isOne && { isCode: true, code }), ...(isTurned && { isTurned }), ...(graphic.hasNames && { hasWords: true }) });
   }
+  allCut.add(book);
   return { images, flaws };
 }
 

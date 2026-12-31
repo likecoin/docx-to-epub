@@ -177,7 +177,7 @@ const photographs = new WeakMap<IdmlBook, Map<string, Promise<boolean>>>();
 const pales = new WeakMap<IdmlBook, Map<string, Promise<boolean>>>();
 
 /** Cuts out the pictures a model chose, numbered on from `count`, beside the tables and the pictures with names, the whole pages and the pictures that are in the book already; `titles` are the paragraphs that stay in the text whatever it says. */
-export async function cutPlates(book: IdmlBook, pdf: PdfSource, processor: ImageProcessor, judged: JudgedPage[], titles: Set<number>, count: number, known: { tables?: Plate[]; whole?: Mark[]; framed?: { page: number; box: Box }[] } = {}): Promise<Plates> {
+export async function cutPlates(book: IdmlBook, pdf: PdfSource, processor: ImageProcessor, judged: JudgedPage[], titles: Set<number>, count: number, known: { tables?: Plate[]; whole?: Mark[]; framed?: { page: number; box: Box }[]; onDone?: (done: number, total: number) => void } = {}): Promise<Plates> {
   const { paragraphs, print, match, layout, contents } = book;
   const cutPieces = pieceCutter(book, pdf, processor);
   const cut = (number: number, box: Box, without?: Without, kind?: Parameters<typeof cutPieces>[2]): ReturnType<typeof cutPieces> => cutPieces([{ number, box }], without, kind);
@@ -308,7 +308,8 @@ export async function cutPlates(book: IdmlBook, pdf: PdfSource, processor: Image
   };
 
   const queue = [...same];
-  for (const { page: offered, reply, isRefused } of queue) {
+  for (const [done, { page: offered, reply, isRefused }] of queue.entries()) {
+    known.onDone?.(done, queue.length);
     const { number } = offered;
     const shown = shownOn(number);
     // All that is drawn about a picture with names was joined to it, so what is larger is only its ground. A table may be within a picture.
@@ -779,6 +780,7 @@ export async function cutPlates(book: IdmlBook, pdf: PdfSource, processor: Image
     const hasOwn = [...book.pictures.values()].some(({ pages }) => halves.some(({ at }) => pages.includes(at)));
     if (isOpener && !hasOwn && decoration.small.length > small && plates.length + noted === told) decoration.openers.push({ numbers: [number], text: "章名頁" });
   }
+  if (queue.length) known.onDone?.(queue.length, queue.length);
 
   // Both pages of a picture over a spread are known only now.
   for (const [id, parts] of parted) {

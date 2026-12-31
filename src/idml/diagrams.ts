@@ -230,14 +230,17 @@ export function diagramsIn({ paragraphs, layout, print, offset, body, isVertical
   }
 }
 
+/** Those that are cut out by themselves, neither as a table nor with a picture of the text. */
+export const diagramsApart = ({ diagrams }: Pick<IdmlBook, "diagrams">): Diagram[] => diagrams.filter(({ isTable, picture }) => !isTable && !picture);
+
 /** Cuts them out of the PDF as they are printed, numbered on from `count`, but for the tables, which are cut out as such. */
-export async function cutDiagrams(book: IdmlBook, pdf: PdfSource, processor: ImageProcessor, count: number): Promise<Plate[]> {
+export async function cutDiagrams(book: IdmlBook, pdf: PdfSource, processor: ImageProcessor, count: number, onDone?: (done: number) => void): Promise<Plate[]> {
   const cut = cutter(book, pdf, processor);
   const plates: Plate[] = [];
-  for (const { page, box, words, caption, isTable, picture } of book.diagrams) {
-    if (isTable || picture) continue;
+  for (const [i, { page, box, words, caption }] of diagramsApart(book).entries()) {
     const { number, left, top } = book.print[page + book.match.offset]!;
     const { data, isTurned } = await cut(number, shifted(box, left, top), undefined, "labelled");
+    onDone?.(i + 1);
     if (data) plates.push({ image: { ...pictureFile(count + plates.length + 1, data), hasWords: true, ...(isTurned && { isTurned }) }, page, box, isFull: false, isImageOnly: false, caption, words });
   }
   return plates;

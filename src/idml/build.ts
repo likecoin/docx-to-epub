@@ -11,9 +11,9 @@ import { levelsOf, type IdmlLabel } from "./headings.js";
 import { pagesToJudge } from "./candidates.js";
 import { skippedItems, strayItems } from "./pictures.js";
 import { cutOpeners, cutTitlePages } from "./openers.js";
-import { cutDiagrams } from "./diagrams.js";
+import { cutDiagrams, diagramsApart } from "./diagrams.js";
 import { flowCaptions, labelsOver } from "./flow-captions.js";
-import { cutPlates, type JudgedPage } from "./plates.js";
+import { cutPlates, type JudgedPage, type Plate } from "./plates.js";
 import { marginItems, sideItems, type IdmlBook } from "./read.js";
 import { onSpread, scatteredItems } from "./scattered.js";
 import { textOf } from "./stories.js";
@@ -26,8 +26,9 @@ import { unplacedItems, unplacedWords } from "./unplaced.js";
 import { isWithin, printedAt, untoldItems, type Mark } from "./untold.js";
 import { areaOf, boxOn, overlap } from "./layout.js";
 import { uprightPdf } from "./upright.js";
+import { stagesOf, untilAborted, type Watched } from "./progress.js";
 
-export interface IdmlBuildInput {
+export interface IdmlBuildInput extends Watched {
   /** What `readIdml` made of the files. */
   book: IdmlBook;
   pdf: PdfSource;
@@ -108,10 +109,8 @@ function leftOutItems(all: LeftOut[], whole: ReadonlySet<string>): ReportItem[] 
 /** Builds the EPUB of a book read by `readIdml`, with its report. */
 export async function buildIdmlWith(input: IdmlBuildInput, processor: ImageProcessor): Promise<IdmlBuildResult> {
   const { book, options = {} } = input;
-  const read = withoutContentsPictures(book);
-  const pdf = uprightPdf(input.pdf);
   const meta = fixMeta(input.meta);
-  const pictures = await picturesOf(book, () => capturePictures(read, pdf, processor, input.onPicture));
+  const { read, pdf, begin, pictures, diagrams } = await cutAhead(input, processor);
   // What the page of its title says is not a chapter, whatever else was said of it.
   const labelled = input.structure ?? [];
   const ownTitles = bookTitlesIn(book, levelsOf(book, labelled), book.named, meta.title);
@@ -120,14 +119,14 @@ export async function buildIdmlWith(input: IdmlBuildInput, processor: ImageProce
   const structure = [...labelled, ...[...ownTitles, ...onDiagrams].map((index) => ({ index, role: "body" as const }))];
   const roles = new Map(structure.map(({ index, role }) => [index, role]));
   const titles = new Set(book.infos.filter(({ index, headingLevel }) => (roles.has(index) ? roles.get(index) !== "body" : headingLevel > 0)).map(({ index }) => index));
-  let count = pictures.images.size;
-  const diagrams = await cutDiagrams(book, pdf, processor, count);
-  count += diagrams.length;
+  let count = pictures.images.size + diagrams.length;
   // Those on a picture of the text are cut out with it, and go where it does.
   const onPictures = book.diagrams.filter(({ picture }) => picture && pictures.images.has(picture) && read.pictures.has(picture)).flatMap(({ words }) => words);
+  await begin("cut-tables");
   const tabled = await cutTables(book, pdf, processor, new Set([...titles, ...onPictures, ...diagrams.flatMap(({ words }) => words)]), count);
   count += tabled.plates.length;
   const pictured = new Set([...onPictures, ...[...diagrams, ...tabled.plates].flatMap(({ words }) => words)]);
+  await begin("cut-openers");
   // The number of a section is one of the words on the page that its chapter opens with.
   const openingLevels = levelsOf(book, structure).map((level, index) => (level > 1 && book.sections.has(index) && !book.joined.has(index) ? 0 : level));
   const design = options.hasTextOpeners ? { openers: [], report: [] } : await cutOpeners(book, pdf, processor, openingLevels, meta.title, count);
@@ -152,7 +151,8 @@ export async function buildIdmlWith(input: IdmlBuildInput, processor: ImageProce
   const settled = new Set([...front.alone, ...adverts.alone, ...alone]);
   const judged = (input.judged ?? []).filter(({ page }) => !settled.has(page.number));
   const framed = [...shown.pictures].flatMap(([id, one]) => (images.has(id) ? [one] : []));
-  const chosen = await cutPlates(book, pdf, processor, judged, titles, count, { tables: [...diagrams, ...tables], whole, framed });
+  const chosen = await cutPlates(book, pdf, processor, judged, titles, count, { tables: [...diagrams, ...tables], whole, framed, onDone: await begin("cut-plates", judged.length) });
+  await begin("write");
   // A label of a map may be as large as a title, and is none.
   for (const index of chosen.plates.flatMap(({ words }) => words)) {
     if (!titles.delete(index)) continue;
@@ -182,7 +182,9 @@ export async function buildIdmlWith(input: IdmlBuildInput, processor: ImageProce
   const { epub, report: finished } = await packageBook({
     meta, chapters: built.chapters, images: built.images, cover: input.cover, dominantFont: built.dominantFont, css: built.css, autolink: false, nav: built.nav, processor,
   });
+  await begin("check");
   const check = await checkIdml(book.data, epub, built.leftOut, book.typedNotes, book.paragraphs.flatMap((para) => [para, ...(para.cells ?? [])]).filter(({ isLine }) => isLine).map(textOf), book.banners.added);
+  input.signal?.throwIfAborted();
   /** What is in a picture is seen there. */
   const isUntold = (one: Mark): boolean => !isWithin(one, inBook);
   // One among the words is told of with them.
@@ -208,22 +210,35 @@ export async function buildIdmlWith(input: IdmlBuildInput, processor: ImageProce
   };
 }
 
-const captured = new WeakMap<IdmlBook, Promise<Captured>>();
-
-/** The pictures of a book, cut out once however often it is built, as that takes longest and no choice changes them. */
-function picturesOf(book: IdmlBook, capture: () => Promise<Captured>): Promise<Captured> {
-  const known = captured.get(book);
-  if (known) return known;
-  const own = capture();
-  captured.set(book, own);
-  own.catch(() => captured.delete(book));
-  return own;
+/** Cuts out what no choice changes, which is the same whether the book is made or only got ready. */
+async function cutAhead({ book, pdf: source, onPicture, ...watched }: Pick<IdmlBuildInput, "book" | "pdf" | "onPicture"> & Watched, processor: ImageProcessor): Promise<{ read: IdmlBook; pdf: PdfSource; begin: ReturnType<typeof stagesOf>; pictures: Captured; diagrams: Plate[] }> {
+  const read = withoutContentsPictures(book);
+  const pdf = untilAborted(uprightPdf(source), watched.signal);
+  const begin = stagesOf(watched);
+  const pictures = await capturePictures(read, pdf, processor, { onPicture, onDone: await begin("cut-pictures", read.pictures.size) });
+  const diagrams = await cutDiagrams(book, pdf, processor, pictures.images.size, await begin("cut-diagrams", diagramsApart(book).length));
+  return { read, pdf, begin, pictures, diagrams };
 }
+
+/**
+ * Does so ahead of `buildIdmlWith`, which takes it from here, or goes on with it where this is still under way or has stopped.
+ * That ends well whatever becomes of this.
+ */
+export async function prepareIdmlWith({ book, pdf, signal, onProgress }: Pick<IdmlBuildInput, "book" | "pdf"> & Watched, processor: ImageProcessor): Promise<void> {
+  await cutAhead({ book, pdf, signal, onProgress }, processor);
+}
+
+/** One for each book, by which what is cut out for it is known again. */
+const without = new WeakMap<IdmlBook, IdmlBook>();
 
 /** The pictures among the printed list of contents go with it. */
 function withoutContentsPictures(book: IdmlBook): IdmlBook {
+  const known = without.get(book);
+  if (known) return known;
   const gone = new Set([...book.contents].flatMap((index) => book.paragraphs[index]!.inlines.flatMap((one) => (one.kind === "graphic" ? [one.id] : []))));
-  return { ...book, pictures: new Map([...book.pictures].filter(([id]) => !gone.has(id))) };
+  const own = { ...book, pictures: new Map([...book.pictures].filter(([id]) => !gone.has(id))) };
+  without.set(book, own);
+  return own;
 }
 
 /** Print shows several pictures at once, but an EPUB one after another. */

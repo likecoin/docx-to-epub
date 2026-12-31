@@ -46,6 +46,7 @@ import { numberOfPara, pageName, excerptOn, isRun, readStories, notesOf, textOf 
 import { titleHeads, type EdgeText } from "./title-heads.js";
 import { bookTitlesIn } from "./title-page.js";
 import { uprightPdf } from "./upright.js";
+import { stagesOf, toldByRounds, untilAborted, type Watched } from "./progress.js";
 import { settleWordPictures } from "./word-pictures.js";
 import { settleSectionNumbers } from "./section-numbers.js";
 import { settleRepeatedTitles, type RepeatedTitles } from "./repeated-titles.js";
@@ -175,7 +176,7 @@ export interface IdmlBook {
   report: ReportItem[];
 }
 
-export interface ReadInput {
+export interface ReadInput extends Watched {
   idml: Uint8Array;
   pdf: PdfSource;
   /** The files in their order, where the book is of several, joined by `joinIdml`. */
@@ -188,14 +189,24 @@ const RUNNING_HEAD_CHARS = 40;
 /** Beside the running text, a head said only once or twice is at most this large. */
 const SMALL_PRINT = 0.85;
 
+/** How often `readIdml` looks over the pages once it has the pictures on them: for grounds, whole pages, missing letters, blank lines, dashes, and at last tints with banners. */
+const ROUNDS = 6;
+
 const middle = ({ x0, y0, x1, y1 }: Box): [number, number] => [(x0 + x1) / 2, (y0 + y1) / 2];
 
-export async function readIdml({ idml: data, pdf: source, files = [], onPage }: ReadInput): Promise<IdmlBook> {
-  const pdf = uprightPdf(source);
+export async function readIdml({ idml: data, pdf: source, files = [], onPage, signal, onProgress }: ReadInput): Promise<IdmlBook> {
+  const pdf = untilAborted(uprightPdf(source), signal);
+  const begin = stagesOf({ signal, onProgress });
+  await begin("read-file");
   const opened = await openIdml(data);
   const styles = new IdmlStyles(opened.styles, opened.fonts, opened.graphic);
   const own = readLayout(opened, styles);
-  const pages = await readPrint(pdf, usualSize(own.pages), own.isRightToLeft, onPage);
+  const toldTexts = await begin("read-texts", pdf.numPages);
+  const pages = await readPrint(pdf, usualSize(own.pages), own.isRightToLeft, (done) => {
+    toldTexts(done);
+    onPage?.(done);
+  });
+  await begin("read-signs");
   const { pkg, idml, unsure: unsureSigns } = await settleBlankSigns(opened, data, styles, pdf, pages);
   const colours = readColours(pkg.graphic ?? "<Graphic/>");
   const stories = readStories(pkg, styles, own, colours);
@@ -289,8 +300,16 @@ export async function readIdml({ idml: data, pdf: source, files = [], onPage }: 
     }
   }
   const drawn: PdfPictures[] = [];
-  if (pdf.pictures) for (let number = 1; number <= pdf.numPages; number += 1) drawn.push(await pdf.pictures(number));
-  const { grounds, cleared } = await findGrounds(pdf, drawn, { layout, print, offset: match.offset, stories, colours });
+  if (pdf.pictures) {
+    const told = await begin("read-pictures", pdf.numPages);
+    for (let number = 1; number <= pdf.numPages; number += 1) {
+      drawn.push(await pdf.pictures(number));
+      told(number);
+    }
+  }
+  const { pdf: over, next } = toldByRounds(pdf, ROUNDS, await begin("read-pages", pdf.numPages));
+  const { grounds, cleared } = await findGrounds(over, drawn, { layout, print, offset: match.offset, stories, colours });
+  next();
   const found = drawn.map((one, i) => cleared.get(i + 1) ?? one);
   const apart = [...placed.values()].flat();
   const said = [...flows.flat(), ...apart.flatMap((one) => one.paragraphs)];
@@ -339,7 +358,8 @@ export async function readIdml({ idml: data, pdf: source, files = [], onPage }: 
   const { single: sorted, skipped: leftOutPictures } = sortPictures({ layout, print, offset: match.offset, stories, flow: flows.flat(), isHidden, isInCaption: (page, i) => !!captions.get(page)?.has(i) && !foundOn(page)?.hasDrawnMask, isPhoto, reset: resetPictures({ layout, print, offset: match.offset, found }) });
   // From here on their places are known like those of the others.
   layout.graphics.push(...inText);
-  const filled = await fillPages(pdf, sorted, found, { layout, print, offset: match.offset, hasWords: (story) => !!stories.paragraphs.get(story)?.some((para) => lettersOf(textOf(para))) });
+  const filled = await fillPages(over, sorted, found, { layout, print, offset: match.offset, hasWords: (story) => !!stories.paragraphs.get(story)?.some((para) => lettersOf(textOf(para))) });
+  next();
   // What only print has is told by what the file has there.
   for (const one of filled) if (!sorted.includes(one)) layout.graphics.splice(layout.graphics.findIndex(({ id }) => id === one.id), 1, one);
   const single = filled.map((graphic) => byCaption(graphic, layout, (page) => placed.get(page) ?? []));
@@ -354,9 +374,11 @@ export async function readIdml({ idml: data, pdf: source, files = [], onPage }: 
   markUnsurePages(paragraphs, layout);
   const typed = linkTypedNotes(paragraphs, stories.notes, { body: bodyLook(infosOf(paragraphs)).size, pageOf: (para, letter) => (pageAt(print, para, letter) ?? para.page + match.offset) - match.offset, nameOf: (page) => layout.pages[page]!.label, numberOf });
   leftOut.push(...typed.leftOut);
-  const missingLetters = await dropMissingLetters(paragraphs, pdf, { print, offset: match.offset }, (page) => layout.pages[page]!.label);
+  const missingLetters = await dropMissingLetters(paragraphs, over, { print, offset: match.offset }, (page) => layout.pages[page]!.label);
+  next();
   leftOut.push(...missingLetters.leftOut);
-  const blankLines = await dropBlankLines(paragraphs, pdf, { print, offset: match.offset }, (page) => layout.pages[page]!.label);
+  const blankLines = await dropBlankLines(paragraphs, over, { print, offset: match.offset }, (page) => layout.pages[page]!.label);
+  next();
   leftOut.push(...blankLines.leftOut);
   joinWithinBrackets(paragraphs);
   joinCutSentences(paragraphs, { print, layout, match, upright: stories.vertical });
@@ -365,12 +387,15 @@ export async function readIdml({ idml: data, pdf: source, files = [], onPage }: 
   breakAtTabs(paragraphs, { print, layout, match, upright: stories.vertical });
   const lines = joinFullLines(paragraphs, typed.bodies, { print, layout, match, upright: stories.vertical, body: bodyLook(infosOf(paragraphs)).size }, numberOf);
   partSources(paragraphs, print, stories.vertical);
-  const unsureDashes = await widenDashes(paragraphs, stories.notes, { print, match }, pdf);
+  const unsureDashes = await widenDashes(paragraphs, stories.notes, { print, match }, over);
+  next();
   // By their places, as pages of two files may have one number.
   const pagesNow = (): string[] => paragraphs.map(({ page }) => String(page));
   splitTitles(paragraphs, pagesNow());
-  const tinted = await tintedPages(pdf, found, { layout, print, offset: match.offset, paragraphs });
-  const banners = await addBanners(pdf, paragraphs, tinted, { print, layout, offset: match.offset, body: bodyLook(infosOf(paragraphs)).size, owned });
+  const tinted = await tintedPages(over, found, { layout, print, offset: match.offset, paragraphs });
+  const banners = await addBanners(over, paragraphs, tinted, { print, layout, offset: match.offset, body: bodyLook(infosOf(paragraphs)).size, owned });
+  next();
+  await begin("read-titles");
   const infos = infosOf(paragraphs);
   const body = bodyLook(infos).size;
   const signed = signedIn(paragraphs, body);
@@ -452,6 +477,7 @@ export async function readIdml({ idml: data, pdf: source, files = [], onPage }: 
     const title = infos.slice(0, at + 1).filter(({ headingLevel }) => headingLevel > 0).at(-1);
     return at < 0 || !title ? null : textOf(paragraphs[title.index]!).trim().replace(/[ \t\n]+/g, " ");
   };
+  signal?.throwIfAborted();
   const report = [...filePairItems(files), ...differ, ...fileEndItems(paragraphs, infos.map(({ headingLevel }) => headingLevel), files, numberOf), ...oversetItems(overset, numberOf), ...parted, ...missingLetters.report, ...blankLines.report, ...dashItems(unsureDashes, stories.notes, titleOver), ...headItems(unsureHeads, numberOf), ...paraItem(moved.map((at) => paragraphs[at]!), [], numberOf, { level: "yellow", code: "contents-order", message: `印刷目次有 ${moved.length} 項的次序和正文不同，EPUB 照正文的次序，請核對` }), ...paraItem(unsureSections.map((at) => paragraphs[at]!), [], numberOf, { level: "yellow", code: "sections-unsure", message: `有 ${unsureSections.length} 行只有數字，像節號，但次序中斷或只有一個，請核對。樣式是標題的仍作標題，其餘作普通一行` }), ...paraItem([...signedTitles].map((at) => paragraphs[at]!), [], numberOf, { level: "yellow", code: "titles-signed", message: `有 ${signedTitles.size} 行在一頁之首，下一行是署名，已當作章內的標題，但不列入目錄，請核對` }), ...paraItem(repeated.flatMap(({ own }) => own.slice(0, EXAMPLES)).map((at) => paragraphs[at]!), [], numberOf, { level: "yellow", code: "titles-inferred", message: `有 ${repeated.length} 組共 ${repeated.reduce((sum, { own }) => sum + own.length, 0)} 行重複用同一種樣式，像小標題，已當作章內的標題，請核對；不是標題的，可以整組改為正文` }), ...typed.report, ...fontItems, ...colourItems, ...numbered, ...words.report, ...adornItems(adorning.map((at) => paragraphs[at]!), numberOf), ...lines, ...linkItems(paragraphs, stories.notes, contents, (para, letters) => numberOfPara(para, (page) => print[nearestPage(print, letters, page + match.offset)]?.number ?? null)), ...privateItems(paragraphs.filter((_, index) => !contents.has(index)), [...stories.notes.values()].flat(), stories.unknownSigns, numberOf), ...contentsItems([...paged.unsure].flatMap((at) => (contents.has(at) ? [] : [paragraphs[at]!.page])), numberOf), ...missedItems(paged.missed.filter(({ targets }) => !targets.some(isTitled)), numberOf), ...sideItems(unsure.filter((page) => paragraphs.some((para, index) => para.page === page && !contents.has(index))), numberOf), ...marginItems(book, contents, numberOf), ...readItems(stories.unread, paragraphs, stories.notes, contents, numberOf), ...unseenItems(paragraphs, [...stories.notes.values()].flat(), gone, print, match.offset, numberOf), ...unsureSignItems(unsureSigns, paragraphs, [...stories.notes.values()].flat(), numberOf), ...compareWithPrint({ ...book, noteTitles: typed.titles }, imprintLines).filter(({ code }) => !differ.length || code !== "pages-unsure")];
   return { data: idml, files, keptPages: pagesOf([...keptPages]), jacket: jacketTexts(jacket, layout, print.map(({ letters }) => letters)), ...book, typedNotes: typed.typedNotes, typedNumbers: typed.numbers, noteTitles: typed.titles, infos, contents, contentsLevel, listed: onList, named, joined, gaps, titleGroups: titleGroups(infos, paragraphs, joined, sections, signedTitles, repeated), sections, signedTitles, repeated, unproven, possible, parts: partsOf(infos, joined, sections), pictures, skipped, ...only, report };
 }

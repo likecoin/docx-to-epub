@@ -2,10 +2,11 @@ import { browserImageProcessor } from "../image/browser.js";
 import type { ImageProcessor } from "../types.js";
 import type { PdfSource } from "../tables/pdf.js";
 import type { PictureItem } from "../rules/pictures.js";
-import { buildIdmlWith, type IdmlBuildInput, type IdmlBuildResult } from "./build.js";
+import { buildIdmlWith, prepareIdmlWith, type IdmlBuildInput, type IdmlBuildResult } from "./build.js";
 import { candidatesOn, firstLike } from "./alike.js";
 import type { PageCandidates } from "./candidates.js";
 import { shownToModel } from "./numbered.js";
+import type { Watched } from "./progress.js";
 import type { IdmlBook } from "./read.js";
 
 export { joinIdml } from "./join.js";
@@ -14,6 +15,7 @@ export type { BookFile, FilePair } from "./files.js";
 export { readIdml } from "./read.js";
 export type { BookPara, IdmlBook, ReadInput } from "./read.js";
 export type { IdmlBuildInput, IdmlBuildResult } from "./build.js";
+export type { IdmlProgress, IdmlStage, Watched } from "./progress.js";
 export type { IdmlOptions } from "./chapters.js";
 export { imprintOf, type Named } from "./imprint.js";
 export { JACKET_KINDS, type JacketKind, type JacketText } from "./jacket.js";
@@ -54,3 +56,7 @@ export async function pageToJudge({ book, pdf, number, images = browserImageProc
 /** Builds the EPUB of a book read by `readIdml`, with images processed on a canvas unless `images` is given. */
 export const buildIdml = (input: IdmlBuildInput & { images?: ImageProcessor }): Promise<IdmlBuildResult> =>
   buildIdmlWith(input, input.images ?? browserImageProcessor);
+
+/** Cuts out what no choice changes while whoever makes the book still looks over it, for `buildIdml` to take. */
+export const prepareIdml = (input: Pick<IdmlBuildInput, "book" | "pdf"> & Watched & { images?: ImageProcessor }): Promise<void> =>
+  prepareIdmlWith(input, input.images ?? browserImageProcessor);
