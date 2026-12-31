@@ -74,11 +74,12 @@ const lookOf = async (pdf: PdfSource, { page, one }: Shown): Promise<Float64Arra
 const isNear = (a: number, b: number): boolean => Math.abs(a - b) <= SIZE * Math.max(a, b);
 const isSized = ({ box: a }: Pick<Candidate, "box">, { box: b }: Pick<Candidate, "box">): boolean => isNear(a.x1 - a.x0, b.x1 - b.x0) && isNear(a.y1 - a.y0, b.y1 - b.y0);
 
+/** Whether two are known to be of different files, or cut in other ways. */
+const isOther = ({ source: a }: Candidate, { source: b }: Candidate): boolean => !!a && !!b && (a.file !== b.file || a.crop.some((side, i) => Math.abs(side - b.crop[i]!) > SIZE));
+
 /** Whether two places show the same picture as large: the same file cut alike, where that is known, and the PDF draws the same there. */
 async function isSame(pdf: PdfSource, a: Shown, b: Shown): Promise<boolean> {
-  if (a.one.kind !== b.one.kind || !isSized(a.one, b.one)) return false;
-  const [own, other] = [a.one.source, b.one.source];
-  if (own && other && (own.file !== other.file || own.crop.some((side, i) => Math.abs(side - other.crop[i]!) > SIZE))) return false;
+  if (a.one.kind !== b.one.kind || !isSized(a.one, b.one) || isOther(a.one, b.one)) return false;
   const [look, others] = [await lookOf(pdf, a), await lookOf(pdf, b)];
   if (!look || look.length !== others?.length) return false;
   let seen = 0;
@@ -205,10 +206,28 @@ export async function likeJudged(book: IdmlBook, pdf: PdfSource, judged: JudgedP
   return out;
 }
 
-/** A logo on so many pages is part of their design, as a running head is. That of the publisher is on fewer: the first pages and the last. */
+/** A small picture in one place on so many pages is part of their design, as a running head is. The logo of the publisher is on fewer: the first pages and the last. */
 const DESIGN = 4;
-/** A picture is a logo where at least this share of the replies that keep it call it one. */
-const CALLED = 0.75;
+/** It takes up no more than this of a page. */
+const MARK = 0.1;
+/** One place is no further off than this, of the width and the height of the page. */
+const PLACE = 0.02;
+
+/** Whether two are in one place on their pages, or each at the outer side of its own. */
+function isPlaced({ page: { trim: a }, one: { box: own } }: Shown, { page: { trim: b }, one: { box: other } }: Shown): boolean {
+  const [width, height] = [a.x1 - a.x0, a.y1 - a.y0];
+  const isAt = (off: number, size: number): boolean => Math.abs(off) <= PLACE * size;
+  const left = own.x0 - a.x0;
+  return isSized({ box: own }, { box: other }) && isAt(own.y0 - a.y0 - (other.y0 - b.y0), height) && (isAt(left - (other.x0 - b.x0), width) || isAt(left - (b.x1 - other.x1), width));
+}
+/** Whether a picture on several pages, which is on each but once, is a mark. */
+const isMark = (shown: Shown[]): boolean => shown.length >= DESIGN && shown.every((one) => one.one.share <= MARK && isPlaced(shown[0]!, one));
+/** All the places of a mark, as what is drawn over it on some pages has them told to be another picture. */
+function placesOf(shown: Shown[], groups: Shown[][]): Shown[] {
+  if (!isMark(shown)) return [];
+  const first = shown[0]!;
+  return groups.filter((group) => isMark(group) && first.one.kind === group[0]!.one.kind && isPlaced(first, group[0]!) && !isOther(first.one, group[0]!.one)).flat();
+}
 /** Who keeps this much of a picture keeps it, as only part of a page may be drawn on. */
 const PART = 0.3;
 
@@ -238,8 +257,8 @@ function settled({ page, one }: Shown, { pictures, decoration, unsure }: Picture
 
 /**
  * Makes the replies for one picture on several pages the same, as each is judged by itself.
- * Where all its pages open a chapter, it is kept if any reply keeps it; elsewhere as most do, and when as many do not.
- * But a logo on many pages is kept on none of them once any reply does not keep it. Where all keep it, it stays, as it may be a code to scan.
+ * Where all its pages open a chapter, it is kept if any reply keeps it; elsewhere as most do, and when as many do not, if half its pages or more were asked about.
+ * But a mark in one place on many pages is kept on none of them once any reply does not keep it, whatever others call it. Where all keep it, it stays, as it may be a code to scan.
  * Those of `like` go by the reply of another page, so they have no say of their own.
  */
 export async function agreed(pdf: PdfSource, asked: JudgedPage[], like: JudgedPage[], isOpening: (page: PageCandidates) => boolean): Promise<{ judged: JudgedPage[]; groups: Shown[][]; differing: { shown: Shown[]; isKept: boolean }[] }> {
@@ -247,15 +266,17 @@ export async function agreed(pdf: PdfSource, asked: JudgedPage[], like: JudgedPa
   const own = new Set(asked.map(({ page }) => page));
   const groups = await alikeOn(pdf, judged.map(({ page }) => page));
   const replies = new Map(judged.map(({ page, reply }) => [page, parsePictureResponse(reply, page.candidates)]));
+  const refused = new Set(groups.flat().filter((one) => own.has(one.page) && saysOf(one, replies.get(one.page)!) === false));
   const differing: { shown: Shown[]; isKept: boolean }[] = [];
   for (const shown of groups) {
     const said = shown.map((one) => saysOf(one, replies.get(one.page)!));
-    if (said.every(Boolean) || !said.some(Boolean)) continue;
+    const places = placesOf(shown, groups);
+    const isDesign = places.some((one) => refused.has(one));
+    if ((said.every(Boolean) && !isDesign) || !said.some(Boolean)) continue;
     const votes = said.filter((_, i) => own.has(shown[i]!.page));
     const kept = votes.filter(Boolean).length;
     const against = votes.filter((one) => one === false).length;
-    const isDesign = shown.length >= DESIGN && kept > 1 && against > 0 && votes.filter((one) => one && one.kind === "logo").length >= CALLED * kept;
-    const isKept = kept > 0 && !isDesign && (shown.every(({ page }) => isOpening(page)) || kept >= against);
+    const isKept = kept > 0 && !isDesign && (shown.every(({ page }) => isOpening(page)) || kept > against || (kept === against && votes.length * 2 >= shown.length));
     const at = said.findIndex(Boolean);
     const sample = said[at] as PictureJudgement["pictures"][number];
     const kind = { kind: sample.kind, areWordsOwn: areWordsOwn(shown[at]!.page, sample) };
@@ -265,13 +286,16 @@ export async function agreed(pdf: PdfSource, asked: JudgedPage[], like: JudgedPa
       if (isKept ? own && own.parts.includes(one.one.id) : !own) return;
       const ids = one.page.candidates.filter((other) => other.kind !== "text").map(({ id }) => id);
       replies.set(one.page, settled(one, replies.get(one.page) ?? { pictures: [], decoration: [], unsure: ids }, isKept ? kind : null));
-      if (!isDesign || !own || own.kind !== "logo") return;
-      // What is drawn beside it is of the logo too, but for a larger picture, or one that is on other pages by itself.
+      if (!isDesign || !own) return;
+      // What is drawn right beside it is of the mark too, but for a larger picture, or one that is on other pages by itself.
+      const { box: { x0, y0, x1, y1 } } = one.one;
+      const near = PLACE * (one.page.trim.x1 - one.page.trim.x0);
+      const isBeside = ({ box }: Candidate): boolean => areaOf(box) <= areaOf(one.one.box) && box.x0 <= x1 + near && box.x1 >= x0 - near && box.y0 <= y1 + near && box.y1 >= y0 - near;
       const isApart = (id: string): boolean => groups.some((group) => group !== shown && group.some((other) => other.page === one.page && other.one.id === id));
-      const beside = one.page.candidates.filter(({ id, box }) => own.parts.includes(id) && areaOf(box) <= areaOf(one.one.box) && !isApart(id)).map(({ id }) => id);
-      const left = replies.get(one.page)!;
-      const pictures = left.pictures.map((other) => ({ ...other, parts: other.parts.filter((id) => !beside.includes(id)) })).filter(({ parts }) => parts.length);
-      replies.set(one.page, { ...left, pictures, decoration: [...new Set([...left.decoration, ...beside])] });
+      const beside = one.page.candidates.filter((other) => own.parts.includes(other.id) && isBeside(other) && !isApart(other.id)).map(({ id }) => id);
+      const reply = replies.get(one.page)!;
+      const pictures = reply.pictures.map((other) => ({ ...other, parts: other.parts.filter((id) => !beside.includes(id)) })).filter(({ parts }) => parts.length);
+      replies.set(one.page, { ...reply, pictures, decoration: [...new Set([...reply.decoration, ...beside])] });
     });
     differing.push({ shown, isKept });
   }

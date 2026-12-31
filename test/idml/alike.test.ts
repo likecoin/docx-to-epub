@@ -16,7 +16,7 @@ const LINE = "晨霧籠罩山谷，牧人趕着羊群慢慢走過村口的老木
 const NAMES = ["山谷", "鐘聲", "木橋", "榕樹"];
 
 /** Four chapters, each opening on a page of its own with a picture only the PDF has; `shade` paints that of each page. */
-async function make({ isOpener = true, shade = () => 120, hasPart = false }: { isOpener?: boolean; shade?: (number: number) => number; hasPart?: boolean } = {}): Promise<{ book: IdmlBook; pdf: PdfSource }> {
+async function make({ isOpener = true, shade = () => 120, hasPart = false, box = [50, 300, 350, 500] }: { box?: [number, number, number, number]; isOpener?: boolean; shade?: (number: number) => number; hasPart?: boolean } = {}): Promise<{ book: IdmlBook; pdf: PdfSource }> {
   const title = (i: number): string => `第${"一二三四"[i]}章　${NAMES[i]}`;
   const items = Array.from({ length: 8 }, (_, page): ItemSpec => ({ page, box: [40, 60, 360, 540], story: `s${page}` }));
   const body = (i: number): string => `${NAMES[i]}的故事。${LINE}`;
@@ -26,7 +26,7 @@ async function make({ isOpener = true, shade = () => 120, hasPart = false }: { i
   ]));
   const idml = await makeIdml({ pages: 8, styles: `<ParagraphStyle Self="ParagraphStyle/title" Name="title" PointSize="20"/>`, stories, items });
   const print = NAMES.flatMap((_, i): [number, number, string][][] => [[[40, 80, title(i)], ...(isOpener ? [] : [[40, 110, body(i)] as [number, number, string]])], [[40, 80, `${body(i)}${LINE}`]]]);
-  const pdf = fakePdf(print, { images: Object.fromEntries([1, 3, 5, 7].map((number) => [number, [{ box: hasPart ? [0, 0, 400, 600] : [50, 300, 350, 500], size: [1200, 800] }]])) });
+  const pdf = fakePdf(print, { images: Object.fromEntries([1, 3, 5, 7].map((number) => [number, [{ box: hasPart ? [0, 0, 400, 600] : box, size: [1200, 800] }]])) });
   if (hasPart) {
     const own = pdf.pictures!.bind(pdf);
     pdf.pictures = async (number) => ({ ...(await own(number)), drawings: number % 2 ? [[100, 150, 250, 250]] : [] });
@@ -48,9 +48,11 @@ const say = ({ candidates }: PageCandidates, kept: boolean | string): unknown =>
   return { pictures: kept ? ids.map((id) => ({ parts: [id], kind: kept === true ? "plate" : kept, caption: [], words: [] })) : [], decoration: kept ? [] : ids, unsure: [] };
 };
 
+/** A mark at the top left, as small as may be told of by itself. */
+const MARK: Box = { x0: 0, y0: 0, x1: 120, y1: 130 };
 /** A page with one picture on it, and what a model says of that. */
-const pageWith = (number: number, kept: boolean | string): JudgedPage => {
-  const own = { number, trim: { x0: 0, y0: 0, x1: 400, y1: 600 }, candidates: [{ id: "P1", kind: "picture", box: { x0: 50, y0: 100, x1: 350, y1: 300 }, share: 0.25, repeats: 0, text: "", paragraphs: [], isTaken: false }] } as PageCandidates;
+const pageWith = (number: number, kept: boolean | string, box: Box = { x0: 50, y0: 100, x1: 350, y1: 300 }, more: Partial<PageCandidates["candidates"][number]> = {}): JudgedPage => {
+  const own = { number, trim: { x0: 0, y0: 0, x1: 400, y1: 600 }, candidates: [{ id: "P1", kind: "picture", box, share: ((box.x1 - box.x0) * (box.y1 - box.y0)) / 240000, repeats: 0, text: "", paragraphs: [], isTaken: false, ...more }] } as PageCandidates;
   return { page: own, reply: say(own, kept) };
 };
 
@@ -93,46 +95,69 @@ describe("a picture shown on several pages", () => {
     }
   });
 
-  it("is on no page where most of what keeps it calls it a logo, though the pages open chapters", async () => {
-    for (const kept of [{ 1: "logo", 3: "logo", 5: false, 7: "logo" }, { 1: false, 3: "logo", 5: false, 7: "logo" }]) {
-      const built = await build(await make(), kept);
+  it("is on no page where it is a small mark in one place, whatever a model calls it, once a reply does not keep it", async () => {
+    for (const kept of [{ 1: "logo", 3: "photo", 5: false, 7: "plate" }, { 1: false, 3: "photo", 5: false, 7: false }]) {
+      const built = await build(await make({ box: [0, 440, 120, 570] }), kept);
       expect(built.counts).toMatchObject({ pictures: 0 });
       expect(find(built, "pictures-alike")).toMatchObject({ level: "yellow", pages: [1, 3, 5, 7] });
     }
+    // All may well keep a code to scan.
+    expect((await build(await make({ box: [0, 440, 120, 570] }), { 1: "logo", 3: "photo", 5: "logo", 7: "plate" })).counts).toMatchObject({ pictures: 4 });
   });
 
-  it("stays, called a logo, where all keep it, as they may a code to scan, or one alone was asked", async () => {
-    expect((await build(await make(), { 1: "logo", 3: "logo", 5: "logo", 7: "logo" })).counts).toMatchObject({ pictures: 4 });
-    expect((await build(await make(), { 1: "logo" })).counts).toMatchObject({ pictures: 4 });
-  });
-
-  it("is a logo by most replies that keep it, on more pages than have that of the publisher", async () => {
+  it("is no mark where it is large, on few pages, or in another place on one, but is at the outer side of each", async () => {
     const { pdf } = await make();
-    const isKept = async (kinds: (string | false)[]) => (await agreed(pdf, kinds.map((kind, i) => pageWith([1, 3, 5, 7][i]!, kind)), [], () => true)).differing.map((one) => one.isKept);
-    expect(await isKept(["logo", "logo", "logo", false])).toEqual([false]);
-    expect(await isKept([false, "logo", false, false])).toEqual([true]);
-    expect(await isKept(["logo", "plate", false, false])).toEqual([true]);
-    expect(await isKept(["logo", "logo", false])).toEqual([true]);
+    const at = (x0: number, y0: number): Box => ({ x0, y0, x1: x0 + 120, y1: y0 + 130 });
+    const isKept = async (boxes: Box[]) => (await agreed(pdf, boxes.map((box, i) => pageWith(2 * i + 1, i ? "logo" : false, box)), [], () => true)).differing.map((one) => one.isKept);
+    const low = at(0, 400);
+    expect(await isKept([low, low, low, low])).toEqual([false]);
+    expect(await isKept([low, low, low])).toEqual([true]);
+    expect(await isKept([low, low, low, at(0, 440)])).toEqual([true]);
+    expect(await isKept(Array.from({ length: 4 }, () => ({ x0: 0, y0: 400, x1: 300, y1: 550 })))).toEqual([true]);
+    // The squares of the page are painted alike 90 points on.
+    const [left, right] = [at(5, 400), at(275, 400)];
+    expect(await isKept([left, right, left, right])).toEqual([false]);
   });
 
-  it("takes what is drawn beside a logo with it", async () => {
+  it("is a mark by what is said of it where print has more over it, unless that is of another file", async () => {
+    const { pdf } = await make({ shade: (number) => (number > 4 ? 200 : 120) });
+    const isKept = async (file?: string) => {
+      const pages = [1, 2, 3, 4, 5, 6, 7, 8].map((number) => pageWith(number, number > 1, MARK, (file && { source: { file: number > 4 ? file : "a", crop: [0, 0, 1, 1] } }) as Parameters<typeof pageWith>[3]));
+      return (await agreed(pdf, pages, [], () => true)).judged.map(({ reply }) => (reply as { pictures: unknown[] }).pictures.length);
+    };
+    for (const file of ["a", undefined]) expect(await isKept(file)).toEqual([0, 0, 0, 0, 0, 0, 0, 0]);
+    expect(await isKept("b")).toEqual([0, 0, 0, 0, 1, 1, 1, 1]);
+    // On two pages each, they may well be two pictures.
+    const two = [3, 4, 5, 6].map((number) => pageWith(number, number < 6, MARK));
+    expect((await agreed(pdf, two, [], () => true)).judged.map(({ reply }) => (reply as { pictures: unknown[] }).pictures.length)).toEqual([1, 1, 1, 1]);
+  });
+
+  it("takes what is drawn beside a mark with it", async () => {
     const { pdf } = await make();
-    // The other part, at `box`, of what page 1 keeps as `kind`, beside the logo that three more keep and one does not.
+    // The other part, at `box`, of what page 1 keeps, beside the mark that three more keep and one does not.
     const left = async (box: Box, kind: string, isRepeated = false) => {
       const pages = [1, 3, 5, 7, 9].map((number) => {
-        const { page } = pageWith(number, false);
+        const { page } = pageWith(number, false, { x0: 0, y0: 400, x1: 120, y1: 530 });
         const all = number === 1 || isRepeated ? { ...page, candidates: [{ ...page.candidates[0]!, id: "P2", box }, ...page.candidates] } : page;
-        return { page: all, reply: number === 9 && !isRepeated ? say(all, false) : { pictures: [{ parts: number === 9 ? ["P2"] : all.candidates.map(({ id }) => id), kind: number === 1 ? kind : "logo", caption: [], words: [] }], decoration: number === 9 ? ["P1"] : [], unsure: [] } };
+        return { page: all, reply: number === 9 && !isRepeated ? say(all, false) : { pictures: [{ parts: number === 9 ? ["P2"] : all.candidates.map(({ id }) => id), kind, caption: [], words: [] }], decoration: number === 9 ? ["P1"] : [], unsure: [] } };
       });
       return ((await agreed(pdf, pages, [], () => true)).judged[0]!.reply as { pictures: { parts: string[] }[] }).pictures.flatMap(({ parts }) => parts);
     };
-    const small = { x0: 50, y0: 310, x1: 90, y1: 330 };
-    expect(await left(small, "logo")).toEqual([]);
-    // Not a larger picture, nor what is no logo.
-    expect(await left({ x0: 0, y0: 310, x1: 400, y1: 600 }, "logo")).toEqual(["P2"]);
-    expect(await left(small, "plate")).toEqual(["P2"]);
-    // One on other pages too goes by what is said of it there.
-    expect(await left({ x0: 50, y0: 350, x1: 350, y1: 550 }, "logo", true)).toEqual(["P2"]);
+    for (const kind of ["logo", "plate", "photo"]) {
+      expect(await left({ x0: 0, y0: 535, x1: 90, y1: 545 }, kind)).toEqual([]);
+      // Not one further off, a larger picture, nor one on other pages too, which goes by what is said of it there.
+      expect(await left({ x0: 200, y0: 100, x1: 300, y1: 200 }, kind)).toEqual(["P2"]);
+      expect(await left({ x0: 0, y0: 100, x1: 100, y1: 200 }, kind)).toEqual(["P2"]);
+      expect(await left({ x0: 122, y0: 350, x1: 400, y1: 600 }, kind)).toEqual(["P2"]);
+      expect(await left({ x0: 122, y0: 400, x1: 242, y1: 530 }, kind, true)).toEqual(["P2"]);
+    }
+  });
+
+  it("is not kept by as many as do not on pages few of which were asked about", async () => {
+    const { pdf } = await make();
+    const isKept = async (like: number[]) => (await agreed(pdf, [pageWith(1, true), pageWith(3, false)], like.map((number) => pageWith(number, true)), () => false)).differing.map((one) => one.isKept);
+    expect(await isKept([5, 7])).toEqual([true]);
+    expect(await isKept([5, 7, 9])).toEqual([false]);
   });
 
   it("goes by most replies elsewhere, and stays when they are even", async () => {
