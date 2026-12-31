@@ -106,7 +106,7 @@ export interface StoryPara {
 
 /** Text of the file that is not in the EPUB, and why. */
 export interface LeftOut {
-  reason: "master" | "hidden" | "pasteboard" | "no-frame" | "not-in-pdf" | "running-head" | "endnote-story" | "contents" | "note-number" | "in-picture" | "title-ornament" | "unpainted" | "overset" | "no-glyph";
+  reason: "master" | "hidden" | "pasteboard" | "no-frame" | "not-in-pdf" | "running-head" | "endnote-story" | "contents" | "note-number" | "in-picture" | "title-ornament" | "unpainted" | "covered" | "overset" | "no-glyph";
   /** One paragraph. */
   text: string;
   /** The page it is on as InDesign names it, null when on none. */
@@ -149,6 +149,8 @@ export interface DrawnShape {
   isOutline: boolean;
   /** Of one that is filled and has none in it: how much of its colour, from 0 to 1, and the text in it, null for a shape that takes none. */
   fill?: { tint: number; story: string | null };
+  /** Whether what is under it shows through, as it prints over other inks. */
+  overprints?: true;
 }
 
 /** A placed picture, with the shape that shows it. */

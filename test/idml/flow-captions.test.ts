@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { PARTED, pairCaptions } from "../../src/idml/figures.js";
-import { namesTwo, saysSeveral } from "../../src/idml/pictures.js";
+import { captionOf, isNumberedCaption, namesTwo, saysSeveral } from "../../src/idml/pictures.js";
 import { flowCaptions, labelsOver } from "../../src/idml/flow-captions.js";
 import { bookTitlesIn } from "../../src/idml/title-page.js";
 import type { BookPara, IdmlBook } from "../../src/idml/read.js";
@@ -63,6 +63,35 @@ describe("a caption that may be of two pictures", () => {
   });
   it("has no more than its number before the two", () => {
     expect(["圖 3 木橋及燈塔", "圖三"].map(namesTwo)).toEqual([true, false]);
+  });
+});
+
+describe("a caption that begins with the number of its picture", () => {
+  const PICTURE = box(60, 60, 360, 300);
+  const frame = (text: string, y: number) => ({ box: box(60, y, 360, y + 40), paragraphs: [{ inlines: [{ kind: "text", text, marks: {} }] }] as unknown as BookPara[] });
+  it("is told from a text that speaks of the picture", () => {
+    for (const text of ["圖九、木橋", "圖3-1　木橋", "圖 12 木橋", "（圖三）木橋", "Fig. 2 A bridge", "圖3：木橋"]) expect([text, isNumberedCaption(text)]).toEqual([text, true]);
+    for (const text of ["圖九顯示山谷的木橋", "圖3和圖4", "山谷的木橋", "圖書館、木橋"]) expect([text, isNumberedCaption(text)]).toEqual([text, false]);
+  });
+  it("may stand further from it and be longer than others, but not on another part of the page", () => {
+    const [far, plain, off] = [frame("圖九、木橋", 335), frame("山谷的木橋", 335), frame("圖九、木橋", 360)];
+    expect(captionOf(PICTURE, [far])).toBeNull();
+    expect(captionOf(PICTURE, [far], true)).toBe(far);
+    expect(captionOf(PICTURE, [plain], true)).toBeNull();
+    expect(captionOf(PICTURE, [off], true)).toBeNull();
+    const [long, longer] = [250, 450].map((length) => frame(`圖九、${"木橋".repeat(length / 2)}`, 310)) as [ReturnType<typeof frame>, ReturnType<typeof frame>];
+    expect([captionOf(PICTURE, [long], true), captionOf(PICTURE, [longer], true)]).toEqual([long, null]);
+  });
+  const told = (specs: Spec[]): string[] => bookOf([{ text: "晨霧籠罩山谷，牧人趕着羊群走過木橋，遠處傳來鐘聲。" }, ...specs]).bound().codes;
+  it("is told of once where no picture is found for it", () => {
+    expect(told([{ text: "圖九、木橋", style: "small", size: 8, isPlaced: true }])).toEqual(["caption-unbound"]);
+    // In the look of other captions it is told of as those are.
+    expect(told([KNOWN, { text: "圖九、木橋", style: "caption", at: [40, 600] }, { picture: box(40, 40, 200, 200) }])).toEqual(["captions-unsure"]);
+  });
+  it("is not told of in the text, in a list of the pictures or where it is bound", () => {
+    expect(told([{ text: "圖九、木橋" }])).toEqual([]);
+    expect(told(["一", "二", "三"].map((n) => ({ text: `圖${n}、木橋`, style: "small", size: 8, isPlaced: true })))).toEqual([]);
+    expect(told([{ picture: box(40, 40, 200, 200) }, { text: "圖九、木橋", isCaption: true, isPlaced: true }])).toEqual([]);
   });
 });
 

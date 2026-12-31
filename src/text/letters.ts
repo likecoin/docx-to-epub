@@ -1,5 +1,7 @@
+import { withoutRadicals } from "./radicals.js";
+
 /** Letters and digits alone, as the two files space and punctuate alike but store it differently. */
-export const lettersOf = (text: string): string => text.normalize("NFKC").replace(/[^\p{L}\p{N}]/gu, "");
+export const lettersOf = (text: string): string => withoutRadicals(text.normalize("NFKC")).replace(/[^\p{L}\p{N}]/gu, "");
 /** Where a text goes on after so many of its letters. */
 export function indexAfter(text: string, count: number): number {
   let [letters, at] = [0, 0];

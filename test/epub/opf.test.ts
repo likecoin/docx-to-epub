@@ -83,6 +83,7 @@ describe("content.opf", () => {
         publisher: "出版社",
         isbn: "978-0-00-000000-2",
         date: "2026-12-23",
+        producer: "甲 & 乙",
         lang: "en",
         description: "簡介",
         tags: ["小說", ""],
@@ -92,6 +93,8 @@ describe("content.opf", () => {
     expect(opf).toContain('<dc:title id="main-title">A &amp; B</dc:title>');
     expect(opf).toContain("<dc:creator>&lt;某人&gt;</dc:creator>");
     expect(opf).toContain("<dc:publisher>出版社</dc:publisher>");
+    expect(opf).toContain('<dc:contributor id="producer">甲 &amp; 乙</dc:contributor>');
+    expect(opf).toContain('<meta refines="#producer" property="role" scheme="marc:relators">bkp</meta>');
     expect(opf).toContain("<dc:date>2026-12-23</dc:date>");
     expect(opf).toContain("<dc:description>簡介</dc:description>");
     expect(opf.match(/<dc:subject>/g)).toHaveLength(1);

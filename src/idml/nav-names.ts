@@ -1,11 +1,12 @@
 import type { ReportItem } from "../types.js";
-import { CONTENTS, DASH, NAMES, PAGE_NUMBER, SPREAD, closedUp, isLatinGap, isMatter, isNamedBeside, nameAfterNumber, numberApart, notWide, withoutMarks, withSecondLine, signedEntry } from "./headings.js";
+import { CONTENTS, DASH, NAMES, PAGE_NUMBER, SPREAD, closedUp, isLatinGap, isMatter, isNamedBeside, isNumber, nameAfterNumber, numberApart, notWide, withoutMarks, withSecondLine, signedEntry } from "./headings.js";
 import { compareLetters, indexAfter, plainDigits } from "../text/letters.js";
 import { append } from "./lists.js";
 import { hanOf, lettersOf } from "./print.js";
 import type { IdmlBook } from "./read.js";
 import { withoutSigns } from "./signs.js";
 import { pageIn, told } from "./structure.js";
+import { HAN_LEADING, NUMBERS, pageOf } from "./toc.js";
 import { folioOf } from "./types.js";
 
 /** An entry of the printed contents, with the number of its page where it has one. */
@@ -32,6 +33,13 @@ const PREFACE = /^\p{Script=Han}{1,3}序$/u;
 const PART_NUMBER = /^(?:chapter|part|section|vol(?:ume)?|book)$/i;
 /** A title is set in no more paragraphs than this and one. */
 const PIECES = 2;
+/** What print sets at the end of titles to adorn them, in so many of one look. */
+const SLASHED = /\s*[\\/＼／]+\s*$/;
+const ORNAMENTS = 3;
+/** A number and an entry after it, which may begin with a number too. */
+const AHEAD = new RegExp(`^(${PAGE_NUMBER})[\\s.．·…⋯]+(\\S.*)$`);
+/** The share of the numbers ahead of entries that must be those of their pages. */
+const LED = 0.6;
 /** The most letters such a name has. */
 const NAME = 14;
 
@@ -124,9 +132,19 @@ export function navNames(book: IdmlBook, titles: { own: number[]; text: string }
   const isBegun = (letters: string): boolean => [...keys].some((key) => key.startsWith(letters) || isLike(key, letters));
   const lines = [...contents].sort((a, b) => a - b);
   const used = new Set<number>();
+  // The number ahead of an entry is of its page where so many are, and else of a chapter.
+  const partsOf = (line: string, is: RegExp): { folio: string; name: string } | null => {
+    const [, n, name] = is.exec(plainDigits(line).trim()) ?? [];
+    return n && name && !keys.has(lettersOf(line)) ? { folio: String(pageOf(n)), name: line.trim().slice(-name.length) } : null;
+  };
+  const leads = [AHEAD, HAN_LEADING].find((is) => {
+    const own = lines.flatMap((at) => infos[at]!.text.split("\n")).flatMap((line) => partsOf(line, is) ?? []).map(({ folio, name }) => ({ folio, like: all.filter(({ text }) => isOf(name, text)) })).filter(({ like }) => like.length);
+    return own.filter(({ folio, like }) => like.some((title) => title.folio === folio)).length >= Math.max(NUMBERS, own.length * LED);
+  });
   const entries: Entry[] = lines.flatMap((at, i) => {
     if (used.has(at)) return [];
-    let { text } = infos[at]!;
+    const led = infos[at]!.text.split("\n").map((line) => (leads ? partsOf(line, leads) : null) ?? { name: line, folio: null });
+    let text = led.map(({ name }) => name).join("\n");
     // It may go on under the number of its page, on a line of the paragraph or in the next one.
     const [head = "", ...rest] = text.split("\n");
     const next = rest.length ? undefined : lines[i + 1];
@@ -136,7 +154,7 @@ export function navNames(book: IdmlBook, titles: { own: number[]; text: string }
       if (next !== undefined) used.add(next);
     }
     // A title may be set in several paragraphs there, as over two lines.
-    const [listed] = entryOf(at, text, keys);
+    const listed = entryOf(at, text, keys).map((one) => ({ ...one, folio: one.folio ?? led[0]!.folio }))[0];
     // A preface with another of the same name right after it is of no one writer, where the book has one title for both.
     const following = lines[i + 1];
     const called = listed?.name.split(/\s*[／/]/)[0] ?? "";
@@ -158,7 +176,7 @@ export function navNames(book: IdmlBook, titles: { own: number[]; text: string }
       if (part) return [{ at, name: part.text, folio: null }, { at, name: after(first.name, lettersOf(part.text).length).trim(), folio: first.folio }];
     }
     // Two entries may stand in one paragraph, each on its line.
-    const own = text.split("\n").flatMap((line) => entryOf(at, line, keys));
+    const own = text.split("\n").flatMap((line, n) => entryOf(at, line, keys).map((one) => ({ ...one, folio: one.folio ?? led[n]?.folio ?? null })));
     return own.length > 1 && own.every(({ name }) => all.some((title) => isOf(name, title.text))) ? own : first ? [first] : [];
   });
   const isNear = (entry: Entry, title: Title): boolean => entry.folio !== null && entry.folio === title.folio;
@@ -206,6 +224,11 @@ export function navNames(book: IdmlBook, titles: { own: number[]; text: string }
     const [from, to] = [lineOf(entry.at)!.along, lineOf(at)!.along];
     return from < to && !written.some((one) => isBeside(one, at, NEAR_LINE) && lineOf(one)!.along > from && lineOf(one)!.along < to);
   }));
+  /** Whether the number of a title stands on a line of its own over the entry. */
+  const isNumberedOver = ({ at }: Entry, { text }: Title): boolean => {
+    const over = contents.has(at - 1) ? infos[at - 1]!.text.replace(/[\s、.．:：]+$/, "") : "";
+    return isNumber(over) && nameAfterNumber(text) !== "" && lettersOf(text).startsWith(lettersOf(over)) && !/^\d+$/.test(plainDigits(over));
+  };
   const left = entries.filter((entry) => {
     const own = choices.get(entry)!;
     const [title] = own;
@@ -214,6 +237,7 @@ export function navNames(book: IdmlBook, titles: { own: number[]; text: string }
     const isOnly = own.length === 1 && taken.get(title)!.length === 1;
     const writer = isOnly && lettersOf(entry.name) === lettersOf(title.text) ? writerOf(entry) : undefined;
     if (writer !== undefined) names.set(title.own[0]!, navName(title.text) + afterGap(writer));
+    else if (isOnly && isNumberedOver(entry, title)) names.set(title.own[0]!, navName(title.text));
     else if (isOnly && unspacedOf(entry.name) !== unspacedOf(title.text)) names.set(title.own[0]!, `${navName(spacedAs(entry.name, title.own.map((at) => infos[at]!.text).join("\n")))}${afterGap(restOf(entry, title))}`);
     return false;
   });
@@ -237,6 +261,16 @@ export function navNames(book: IdmlBook, titles: { own: number[]; text: string }
     else if (isAlone && hanOf(name) === hanOf(title.text) && withoutHan(name) === withoutHan(title.text)) continue;
     else if (isAlone) tellOf(title);
     else missed.push({ number: pageIn(book, at), said: `「${navName(name)}」` });
+  }
+  /** The titles that end in a slash, by how they are set. */
+  const slashed = new Map<string, Title[]>();
+  for (const title of all) {
+    const { styleName, fontSizePt } = infos[title.own[0]!]!;
+    if (SLASHED.test(title.text)) append(slashed, `${styleName}|${fontSizePt}`, title);
+  }
+  // Said by one title alone, it may be of its words.
+  for (const own of slashed.values()) {
+    if (own.length >= ORNAMENTS) for (const { own: [first], text } of own) names.set(first!, (names.get(first!) ?? navName(text)).replace(SLASHED, ""));
   }
   for (const { own: [first], text } of all) {
     if (!names.has(first!) && numberApart(text) !== text) names.set(first!, numberApart(text));

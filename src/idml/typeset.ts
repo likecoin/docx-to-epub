@@ -1,5 +1,5 @@
 import type { PdfSource } from "../tables/pdf.js";
-import type { ReportItem } from "../types.js";
+import type { ParaInfo, ReportItem } from "../types.js";
 import { indexAfter } from "../text/letters.js";
 import { drawnDashes } from "./dash-lengths.js";
 import { holds, type Layout } from "./layout.js";
@@ -7,7 +7,7 @@ import { append, pagesOf } from "./lists.js";
 import { NOTED, lettersOf, pageAt, reachIn, type PageMatch, type Place, type PrintedPage } from "./print.js";
 import type { BookPara } from "./read.js";
 import { unmarked } from "./marks.js";
-import { pageName, isRun, splitAt, textOf } from "./stories.js";
+import { excerpt, pageName, isRun, splitAt, textOf } from "./stories.js";
 import type { Inline, StoryPara, TextFrame } from "./types.js";
 
 /** A line that ends no further than this from the edge of its frame, in its own size and from where its last letter begins, is full. */
@@ -223,6 +223,10 @@ export function joinCutSentences(paragraphs: BookPara[], { print, layout, match,
 
 /** What no sentence ends with, though a title or a line of a list may. */
 const GOES_ON = /(?:[\p{Script=Han}\p{Script=Latin}，、]|[\p{Script=Han}\p{Script=Latin}]\p{Nd}+)\s*$/u;
+/** So many letters before a break tell where it is. */
+const SAID = 16;
+/** What no sentence and no line of verse ends with, as something has to follow. */
+const LEADS_ON = /(?:就是|即是|而是|因為|因为|由於|由于|如果|以及|並且|并且|而且|但是|對於|对于|關於|关于|為了|为了|(?<![大喊尖吼呼])叫)$/u;
 /** What is listed or has a label, each on a line of its own. */
 const ITEM = /^\s*(?:[•▪˙·●■◆※*]|[(（]?\d+[.)）、．]|[^，。]{1,12}[：:])/;
 
@@ -236,9 +240,11 @@ const numbersOf = (pages: number[], numberOf: (page: number) => number | null): 
  * Joins a sentence of the running text that a new paragraph parts where its line is full, on one page or from the foot of one to the head of the next.
  * The rest may be of a style of its own, which only takes out the indent.
  */
-export function joinPartedSentences(paragraphs: BookPara[], { print, layout, match, upright, body }: Print, numberOf: (page: number) => number | null, notes: Map<string, StoryPara[]>): ReportItem[] {
+export function joinPartedSentences(paragraphs: BookPara[], { print, layout, match, upright, body }: Print, numberOf: (page: number) => number | null, notes: Map<string, StoryPara[]>): { report: ReportItem[]; unseen: ReadonlySet<BookPara> } {
   const pages: number[] = [];
   const unsure: number[] = [];
+  const unseen = new Set<BookPara>();
+  let blind = 0;
   const isRunning = ({ size }: BookPara): boolean => !!size && Math.abs(size - body) <= SAME * body;
   /** Whether the first fills its last line in print and the other goes on right after; null where one of but a line may be of verse, and undefined where print does not tell. */
   const isPartedInPrint = (para: Pick<BookPara, "story" | "size" | "place" | "inlines">, next: Pick<BookPara, "place">, text: string): boolean | null | undefined => {
@@ -257,11 +263,11 @@ export function joinPartedSentences(paragraphs: BookPara[], { print, layout, mat
     return lettersOf(text).length * size > to - from || null;
   };
   /** Whether a sentence goes from one paragraph into the next by what the two say and how they are set. */
-  const goesOn = (para: StoryPara, next: StoryPara): boolean => {
+  const goesOn = (para: StoryPara, next: StoryPara, isAnySetIn = false): boolean => {
     if ((next.tab !== undefined && !isHung(next)) || next.look?.mark || next.columnsAt || para.bold !== next.bold) return false;
     const [text, after] = [textOf(para).trimEnd(), textOf(next)];
     // One set in as the lines of an item or of whoever speaks goes on with that, where another would have a label too.
-    return GOES_ON.test(text) && STOPPED.test(text) && STOPPED.test(after) && !isSetIn(next) && !ITEM.test(after) && (isHung(next) || !ITEM.test(text)) && para.look?.left === next.look?.left && para.look?.right === next.look?.right;
+    return GOES_ON.test(text) && STOPPED.test(text) && STOPPED.test(after) && (isAnySetIn || !isSetIn(next)) && !ITEM.test(after) && (isHung(next) || !ITEM.test(text)) && para.look?.left === next.look?.left && para.look?.right === next.look?.right;
   };
   const isPair = (index: number): boolean => {
     const [para, next] = [paragraphs[index], paragraphs[index + 1]];
@@ -276,6 +282,22 @@ export function joinPartedSentences(paragraphs: BookPara[], { print, layout, mat
       pages.push(next.page);
       paragraphs.splice(index, 2, joinedTo(para, next));
     } else if (isParted === undefined) unsure.push(next.page);
+  }
+  // Where the PDF has its letters as outlines, only what the two say tells, and all paragraphs of the text may be set in alike.
+  const isUnseenPair = (para: BookPara, next: BookPara): boolean => {
+    if (para.place || next.place || para.story !== next.story || para.styleName !== next.styleName || !isPlain(para) || !isPlain(next) || !isRunning(para) || !isRunning(next) || !isSetIn(next) || !goesOn(para, next, true)) return false;
+    if (LEADS_ON.test(textOf(para).trimEnd())) return true;
+    // One of but a line may be of verse.
+    const wide = Math.max(0, ...layout.frames.filter(({ story }) => story === para.story).map(({ box }) => (upright.has(para.story) ? box.y1 - box.y0 : box.x1 - box.x0)));
+    return wide > 0 && textOf(para).trim().length * para.size! > wide;
+  };
+  for (let index = paragraphs.length - 2; index >= 0; index -= 1) {
+    const [para, next] = [paragraphs[index]!, paragraphs[index + 1]!];
+    if (!isUnseenPair(para, next)) continue;
+    if (LEADS_ON.test(textOf(para).trimEnd()) || /[，、]\s*$/.test(textOf(para))) {
+      blind += 1;
+      paragraphs.splice(index, 2, joinedTo(para, next));
+    } else unseen.add(next);
   }
   // Where a note is printed is only known by its words, and one that is not found stays as it is.
   for (const [id, own] of notes) {
@@ -304,10 +326,24 @@ export function joinPartedSentences(paragraphs: BookPara[], { print, layout, mat
     }
     if (all.length < own.length) notes.set(id, all);
   }
-  return [
+  const report: ReportItem[] = [
     ...(unsure.length ? [{ level: "yellow" as const, code: "sentences-parted", message: `有 ${unsure.length} 處句子可能在中間分成了兩段，未能確定，已照 INDD 保留，請核對`, pages: numbersOf(unsure, numberOf) }] : []),
     ...(pages.length ? [{ level: "green" as const, code: "sentences-joined", message: `有 ${pages.length} 處句子因換頁或排滿一行而分成兩段，已接回同一段`, pages: numbersOf(pages, numberOf) }] : []),
+    ...(blind ? [{ level: "green" as const, code: "sentences-joined-unseen", message: `有 ${blind} 處句子分成兩段，前段的結尾不能獨立成句，已接回同一段（PDF 的文字是圖形，未能核對版面）` }] : []),
   ];
+  return { report, unseen };
+}
+
+/** Tells of the sentences that may go from one paragraph into the next where the PDF does not show it, by the chapter each is in and its words, as no page is known. */
+export function unjoinedItems(paragraphs: BookPara[], infos: ParaInfo[], unseen: ReadonlySet<BookPara>): ReportItem[] {
+  let chapter = "";
+  const found = paragraphs.flatMap((para, at) => {
+    const { headingLevel, text } = infos[at]!;
+    if (headingLevel) chapter = text.trim().replace(/\s+/g, " ");
+    const before = paragraphs[at - 1];
+    return unseen.has(para) && before ? [`${chapter ? `「${chapter}」` : "章名未能確定"}：「⋯⋯${textOf(before).trim().replace(/\s+/g, " ").slice(-SAID)}」／${excerpt(textOf(para).trim())}`] : [];
+  });
+  return found.length ? [{ level: "yellow", code: "sentence-unjoined", message: `有 ${found.length} 處句子可能分成了兩段，PDF 的文字是圖形，未能確定，已照 INDD 保留，請核對`, detail: found.join("\n") }] : [];
 }
 
 /** A line is no further from the one before it than this many times the size of its letters. */

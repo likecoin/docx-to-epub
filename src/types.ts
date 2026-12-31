@@ -403,6 +403,8 @@ export interface BookMeta {
   title: string;
   author: string;
   publisher?: string;
+  /** Who made the ebook, where someone said so; it is never guessed. */
+  producer?: string;
   isbn?: string;
   /** The publication date, such as 2026-12-23. */
   date?: string;

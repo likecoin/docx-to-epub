@@ -5,6 +5,7 @@ const NAMES = [
   "save", "restore", "transform", "paintFormXObjectBegin", "paintFormXObjectEnd", "beginGroup", "endGroup", "constructPath", "fill", "endPath", "clip",
   "paintImageXObject", "paintImageXObjectRepeat", "paintInlineImageXObjectGroup", "paintImageMaskXObjectGroup",
   "showText", "setFillColorN", "setFillRGBColor", "setStrokeColorN", "shadingFill", "setTextRenderingMode", "beginText", "endText",
+  "setGState", "eoFill", "beginMarkedContentProps", "endMarkedContent", "setFillTransparent",
 ] as const;
 const OPS = Object.fromEntries(NAMES.map((name, i) => [name, i + 1]));
 type Step = readonly [(typeof NAMES)[number], ...unknown[]];
@@ -53,6 +54,20 @@ describe("pdfPictures", () => {
     const image = (x: number) => [["save"], ["transform", 3, 0, 0, 2, x, 0], ["paintImageXObject", "a", 4, 6], ["restore"]] as [(typeof NAMES)[number], ...unknown[]][];
     const found = read(["paintFormXObjectBegin", null, [0, 0, 9, 9]], ...image(20), ...image(2), ["paintFormXObjectEnd"]);
     expect(found).toMatchObject({ images: [[2, 0, 5, 2]], sizes: [[4, 6]] });
+  });
+
+  it("tells of what is painted over letters in one solid colour, and of nothing that lets them show", () => {
+    const text: Step = ["showText", [{ unicode: "山" }, { unicode: "谷" }]];
+    const box: Step = ["constructPath", OPS.fill, [[0, 0, 0, 1, 9, 0, 1, 9, 9, 1, 0, 9, 4]], [0, 0, 9, 9]];
+    const covers = (...steps: Step[]) => read(...steps).covers;
+    expect(covers(text, ["transform", 2, 0, 0, 2, 10, 0], box, text)).toEqual([{ under: 2, outlines: [[10, 0, 28, 0, 28, 18, 10, 18]], isEvenOdd: false, box: [10, 0, 28, 18] }]);
+    expect(covers(box, text)).toBeUndefined();
+    const lets: Step[][] = [
+      [["setGState", [["BM", "multiply"]]]], [["setGState", [["ca", 0.9]]]], [["setGState", [["SMask", {}]]]], [["setFillColorN", "p"]], [["setFillTransparent"]],
+      [["beginGroup", { smask: {} }]], [["setGState", [["ca", 0.5]]], ["beginGroup", {}]], [["beginMarkedContentProps", "OC", {}]],
+      [["clip"], ["constructPath", OPS.endPath, [[0, 0, 0, 2, 1, 1, 2, 2, 9, 9, 4]], [0, 0, 9, 9]]],
+    ];
+    for (const steps of lets) expect(covers(text, ...steps, box)).toBeUndefined();
   });
 
   it("counts the outlines of each drawing", () => {

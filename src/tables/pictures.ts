@@ -1,5 +1,5 @@
 import { lettersOf } from "../text/letters.js";
-import type { PdfPictures } from "./pdf.js";
+import type { PdfCover, PdfPictures } from "./pdf.js";
 
 /** How many letters each glyph stands for, as a book says the same few thousand over and over. */
 const counts = new Map<string, number>();
@@ -62,11 +62,46 @@ function isDrawing(path: ArrayLike<number>): boolean {
   return false;
 }
 
+/** A curve is taken for so many straight lines. */
+const CURVE_STEPS = 8;
+
+/** The outlines of a path as they stand on the page, each as the x and y of its corners. */
+function outlinesOf(path: ArrayLike<number>, [a, b, c, d, e, f]: Matrix): number[][] {
+  const out: number[][] = [];
+  let [x, y] = [0, 0];
+  const to = (nx: number, ny: number): void => {
+    [x, y] = [nx, ny];
+    out.at(-1)?.push(a * x + c * y + e, b * x + d * y + f);
+  };
+  for (let i = 0; i < path.length; i += (STEP_LENGTHS[path[i]!] ?? path.length) + 1) {
+    const step = path[i]!;
+    const at = (n: number): number => path[i + n]!;
+    if (step === 0) out.push([]);
+    if (step === 0 || step === 1) to(at(1), at(2));
+    else if (step === 2 || step === 3) {
+      const [x0, y0] = [x, y];
+      const [x1, y1, x2, y2, x3, y3] = step === 2 ? [at(1), at(2), at(3), at(4), at(5), at(6)] : [x0 + (at(1) - x0) * 2 / 3, y0 + (at(2) - y0) * 2 / 3, at(3) + (at(1) - at(3)) * 2 / 3, at(4) + (at(2) - at(4)) * 2 / 3, at(3), at(4)];
+      for (let n = 1; n <= CURVE_STEPS; n += 1) {
+        const t = n / CURVE_STEPS;
+        const [p, q, r, s] = [(1 - t) ** 3, 3 * (1 - t) ** 2 * t, 3 * (1 - t) * t ** 2, t ** 3];
+        to(p * x0 + q * x1 + r * x2 + s * x3, p * y0 + q * y1 + r * y2 + s * y3);
+      }
+    }
+  }
+  return out;
+}
+
 const UNIT = [0, 0, 1, 1];
+/** What is smaller, in points, covers no letter of a text. */
+const COVER_LEAST = 4;
 
 interface Look {
   fill: boolean;
   stroke: boolean;
+  /** Whether nothing is painted where it is filled. */
+  isClear: boolean;
+  /** Whether what shows is within a shape other than a plain box, or on a layer that may be hidden. */
+  isCut: boolean;
   /** Whether text is filled, outlined, both or neither, as the PDF numbers them. */
   mode: number;
   /** The settings by which what is drawn lets what is under it show, and whether its group does. */
@@ -89,6 +124,9 @@ function faintAfter(settings: [string, unknown][] | undefined, was: Look["faint"
   };
 }
 const isFaint = ({ faint, isInFaint }: Look): boolean => isInFaint || faint.ca || faint.BM || faint.SMask;
+
+/** Whether a box stays one, with level and upright sides. */
+const isLevel = ([a, b, c, d]: Matrix): boolean => (Math.abs(b) < 1e-6 && Math.abs(c) < 1e-6) || (Math.abs(a) < 1e-6 && Math.abs(d) < 1e-6);
 
 const OPENS = new Set(["save", "beginGroup", "paintFormXObjectBegin"]);
 const CLOSES = new Set(["restore", "endGroup", "paintFormXObjectEnd"]);
@@ -133,6 +171,9 @@ export function pdfPictures(list: OperatorList, OPS: Record<string, number>): Pd
   const parts: number[] = [];
   const rules: number[][] = [];
   const sizes: (number[] | null)[] = [];
+  const covers: PdfCover[] = [];
+  /** Of the marks that are open, whether each is of a layer. */
+  const layers: boolean[] = [];
   let matrix: Matrix = [1, 0, 0, 1, 0, 0];
   /** What shows is within this box, which the next path makes smaller when `isClipping`. */
   let clip = [-Infinity, -Infinity, Infinity, Infinity];
@@ -141,7 +182,7 @@ export function pdfPictures(list: OperatorList, OPS: Record<string, number>): Pd
   /** What shows of a box. */
   const shownOf = ([x0, y0, x1, y1]: number[]): number[] => [Math.max(clip[0]!, x0!), Math.max(clip[1]!, y0!), Math.min(clip[2]!, x1!), Math.min(clip[3]!, y1!)];
   /** Whether text is filled or outlined with a pattern. */
-  let look: Look = { fill: false, stroke: false, mode: 0, faint: PLAIN, isInFaint: false };
+  let look: Look = { fill: false, stroke: false, isClear: false, isCut: false, mode: 0, faint: PLAIN, isInFaint: false };
   const saved: { matrix: Matrix; clip: number[]; look: Look }[] = [];
   /** Of the groups that are open, whether each is of a mask. */
   const masks: boolean[] = [];
@@ -169,9 +210,11 @@ export function pdfPictures(list: OperatorList, OPS: Record<string, number>): Pd
         ({ matrix, clip, look } = saved.pop() ?? { matrix, clip, look });
         break;
       case "setTextRenderingMode": look = { ...look, mode: (args[0] as number) & 3 }; break;
+      case "beginMarkedContent": case "beginMarkedContentProps": layers.push(args[0] === "OC"); break;
+      case "endMarkedContent": layers.pop(); break;
       case "setFillColorN": look = { ...look, fill: true }; break;
       case "setStrokeColorN": look = { ...look, stroke: true }; break;
-      case "setFillRGBColor": case "setFillTransparent": look = { ...look, fill: false }; break;
+      case "setFillRGBColor": case "setFillTransparent": look = { ...look, fill: false, isClear: names.get(op) === "setFillTransparent" }; break;
       case "setStrokeRGBColor": case "setStrokeTransparent": look = { ...look, stroke: false }; break;
       case "showText":
         hasDrawnText ||= (look.fill && FILLS.has(look.mode)) || (look.stroke && STROKES.has(look.mode)) || masks.includes(true);
@@ -207,10 +250,17 @@ export function pdfPictures(list: OperatorList, OPS: Record<string, number>): Pd
         if (names.get(painted) !== "endPath") hasDrawnMask ||= masks.includes(true);
         const box = bounds && boxOf(matrix, Array.from(bounds));
         const shown = box && isSeen(box) ? shownOf(box) : null;
-        if (isClipping && box) clip = shownOf(box);
+        if (isClipping && box) {
+          clip = shownOf(box);
+          if (path?.length && (isDrawing(path) || partsOf(path) > 1 || !isLevel(matrix))) look = { ...look, isCut: true };
+        }
         isClipping = false;
         // A path that ends unpainted only clips.
         if (names.get(painted) === "endPath" || !shown || !path?.length || ofLetters.has(i)) break;
+        const paint = names.get(painted) ?? "";
+        if (letters && /fill/i.test(paint) && !look.fill && !look.isClear && !look.isCut && !isFaint(look) && !masks.includes(true) && !layers.includes(true) && shown[2]! - shown[0]! >= COVER_LEAST && shown[3]! - shown[1]! >= COVER_LEAST) {
+          covers.push({ under: letters, outlines: outlinesOf(path, matrix), isEvenOdd: /eo/i.test(paint), box: shown });
+        }
         if (isDrawing(path)) {
           drawings.push(shown);
           parts.push(partsOf(path));
@@ -219,5 +269,5 @@ export function pdfPictures(list: OperatorList, OPS: Record<string, number>): Pd
       }
     }
   });
-  return { images, wholes, sizes, hides, letters, drawings, parts, rules, ...(hasDrawnText && { hasDrawnText }), ...(hasDrawnMask && { hasDrawnMask }) };
+  return { images, wholes, sizes, hides, ...(covers.length && { covers }), letters, drawings, parts, rules, ...(hasDrawnText && { hasDrawnText }), ...(hasDrawnMask && { hasDrawnMask }) };
 }

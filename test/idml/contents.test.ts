@@ -173,7 +173,7 @@ describe("a printed list of contents with words under its entries", () => {
 
   it("goes on over its pages, and gives the parts and what is under them", async () => {
     const { read } = await make(book);
-    expect(titles(read)).toEqual(["1 前言", "1 第一章　漁網，湖上時光", "2 木橋", "2 燈塔", "2 麥田", "2 郵差"]);
+    expect(titles(read)).toEqual(["1 前言", "1 第一章　漁網，湖上時光——水的故事", "2 木橋", "2 燈塔", "2 麥田", "2 郵差"]);
     expect(listed(read)).toEqual(expect.arrayContaining(["甲，《山谷》", "農夫歇息……"].map((text) => expect.stringContaining(text))));
     expect(listed(read)).not.toContain("—— 甲，《山谷》");
   });
@@ -208,7 +208,7 @@ describe("a printed list of contents with words under its entries", () => {
   it.each([["long", "燈塔", "—— 甲，《山谷裏的牧人和羊群》"], ["short", "燈塔", "甲"], ["under a title on two lines", "燈\u2028塔", "—— 甲，《山谷裏的牧人和羊群》"]])("tells a title from a %s line under it in one paragraph", async (_, title, under) => {
     const both = `<Content>${title}\u2028</Content></CharacterStyleRange><CharacterStyleRange PointSize="12"><Content>${under}</Content>`;
     const { read } = await make([...book.slice(0, 5), [[both, 40, 60, 20], [LINES[2]!, 40, 140], [LINES[3]!, 40, 180]], ...book.slice(6)]);
-    expect(titles(read).map((one) => one.replace("\n", ""))).toEqual(["1 前言", "1 第一章　漁網，湖上時光", "2 木橋", "2 燈塔", "2 麥田", "2 郵差"]);
+    expect(titles(read).map((one) => one.replace("\n", ""))).toEqual(["1 前言", "1 第一章　漁網，湖上時光——水的故事", "2 木橋", "2 燈塔", "2 麥田", "2 郵差"]);
     expect(read.infos.map(({ text }) => text)).toContain(under);
   });
 

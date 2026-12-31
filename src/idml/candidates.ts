@@ -28,6 +28,8 @@ export interface Candidate {
   paragraphs: number[];
   /** Whether the book has this picture already. */
   isTaken: boolean;
+  /** Whether it is only what sentences of the book are printed on, which go in as text and not in a picture. */
+  isBacking?: boolean;
   /** The pictures that InDesign says are placed there, by their ids. */
   graphics?: string[];
   /** The share of it that the PDF has as images, the rest being drawn as shapes or paper. */
@@ -119,6 +121,40 @@ function reachOf(xs: number[], ys: number[], size: number, advance: number): Box
   return { x0: Math.min(...xs) - 0.6 * size, y0: Math.min(...ys) - size, x1: Math.max(...xs) + (isLine ? along : 1.1 * size), y1: Math.max(...ys) + (isColumn ? along : 0.3 * size) };
 }
 
+/** So many letters with a sign at their end are a sentence, which no label of a map or chart has. */
+const SENTENCE = 30;
+const ENDS = /[。！？…；.!?][」』”’）)]*$/;
+/** Of the letters on a ground, this share is of sentences. */
+const SAID = 0.5;
+/** Of what is on a ground, or of the ground, one shape has this much within it. */
+const HELD = 0.8;
+/** A drawing without words that takes this much of a ground is a picture on it. */
+const DRAWN = 0.05;
+/** What is drawn this near to the edge of a ground, in points, is of the edge. */
+const AT_EDGE = 2;
+/** An image this little on a ground, as a share of the image, only touches it. */
+const TOUCHED = 0.1;
+
+/** The shapes that sentences are printed on: one is around all the words there, as nothing is around those of a chart, and there is no image or drawing beside them. */
+function backingsOf(shapes: Shape[], images: Shape[], words: { box: Box; paragraphs: number[] }[], paragraphs: BookPara[]): Shape[] {
+  const isSentence = (text: string): boolean => text.length >= SENTENCE && ENDS.test(text);
+  if (!words.some((one) => one.paragraphs.some((index) => isSentence(textOf(paragraphs[index]!).trim())))) return [];
+  return joined(shapes).filter(({ box }) => {
+    const own = words.filter((one) => overlap(one.box, box) > 0.5 * areaOf(one.box));
+    const parts = own.flatMap((one) => one.paragraphs.map((index) => paragraphs[index]!));
+    if (!parts.length || parts.some(({ place, table }) => !place || table !== null)) return false;
+    const texts = parts.map((para) => textOf(para).trim());
+    const lengthOf = (some: string[]): number => some.join("").length;
+    if (lengthOf(texts.filter(isSentence)) < SAID * lengthOf(texts)) return false;
+    if (images.some((image) => overlap(image.box, box) > TOUCHED * areaOf(image.box))) return false;
+    const ground = shapes.find((one) => overlap(one.box, box) >= HELD * areaOf(box) && own.every((word) => overlap(word.box, one.box) >= HELD * areaOf(word.box)));
+    if (!ground) return false;
+    const { x0, y0, x1, y1 } = ground.box;
+    const within = joined(shapes.filter((one) => one.box.x0 > x0 + AT_EDGE && one.box.y0 > y0 + AT_EDGE && one.box.x1 < x1 - AT_EDGE && one.box.y1 < y1 - AT_EDGE));
+    return !within.some((one) => areaOf(one.box) >= DRAWN * areaOf(ground.box) && !own.some((word) => overlap(word.box, one.box) > 0.5 * areaOf(word.box)));
+  });
+}
+
 /** How many points across and down tell what share of a box is image. */
 const POINTS = 20;
 
@@ -189,7 +225,10 @@ export async function pageCandidates(book: IdmlBook, source: PdfSource, number: 
     } else words.push({ box, whole, text, paragraphs: [index] });
   });
 
-  const pictures: Pick<Candidate, "kind" | "box" | "repeats" | "isTaken" | "graphics" | "isCut" | "cutAt" | "source">[] = [];
+  const backings = backingsOf(all.filter((one) => !one.images && !isGround(one)), images, words, paragraphs);
+  const isOfBacking = (one: Shape): boolean => !one.images && backings.some(({ box }) => likeness(around(box, one.box), box) > 0.99);
+
+  const pictures: Pick<Candidate, "kind" | "box" | "repeats" | "isTaken" | "isBacking" | "graphics" | "isCut" | "cutAt" | "source">[] = [];
   const add = (one: (typeof pictures)[number]): void => {
     const same = pictures.find(({ box }) => likeness(box, one.box) >= SAME);
     if (!same) pictures.push(one);
@@ -214,7 +253,8 @@ export async function pageCandidates(book: IdmlBook, source: PdfSource, number: 
     if (areaOf(box) > 0) add({ kind: "picture", box, ...(beyond && { cutAt: beyond.x0 < 0 ? "x0" as const : "x1" as const }), repeats: files.get(graphic.source ?? "")?.size ?? 0, isTaken: book.pictures.has(graphic.id), graphics: [graphic.id], isCut: [half.at - match.offset, ...graphic.pages].some((page) => print[page + match.offset]?.number !== number), ...(graphic.source && { source: { file: graphic.source, crop: cropOf(box, shifted(boxOn(layout, { page: graphic.page, box: graphic.whole ?? graphic.box }, half.at - match.offset), left, top)) } }) });
   }
   for (const { box, images, rules: lines } of all.filter(isGround)) if (!lines || lines >= RULES) add({ kind: lines ? "table" : images ? "picture" : "drawing", box, repeats: 0, isTaken: false });
-  for (const { box, images, drawings, rules } of joined(all.filter((one) => !isGround(one)))) {
+  for (const { box } of backings) add({ kind: "drawing", box, repeats: 0, isTaken: true, isBacking: true });
+  for (const { box, images, drawings, rules } of joined(all.filter((one) => !isGround(one) && !isOfBacking(one)))) {
     const isTable = rules >= RULES && rules > drawings;
     if ((box.x1 - box.x0 < SMALL && box.y1 - box.y0 < SMALL) || (!images && !drawings && !isTable)) continue;
     add({ kind: isTable && !images ? "table" : images ? "picture" : "drawing", box, repeats: 0, isTaken: false });

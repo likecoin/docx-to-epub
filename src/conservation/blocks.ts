@@ -4,6 +4,7 @@ import { bodyParagraphs, prepareParts } from "../docx/body.js";
 import { paraNumbering } from "../docx/numbering.js";
 import { openDocx, resolvePath } from "../docx/package.js";
 import { StyleResolver } from "../docx/styles.js";
+import { withoutRadicals } from "../text/radicals.js";
 import { isSceneBreak } from "../text/separators.js";
 import { MC, REMOVED_REVISIONS, W, childElements, isNs, isW, parseXml, symChar, wAttr } from "../docx/xml.js";
 
@@ -65,11 +66,10 @@ const MARKERS = new RegExp(`\\[\\/?(?:${MARKER_NAMES.join("|")})\\]`, "g");
  * Folds a text to the form in which two texts are "the same text", as Python's `norm`.
  * NFKC folds width variants, whitespace goes entirely as CJK has no word spaces,
  * and unlike the Python, the glyph rewrites of the house passes are folded too:
- * a curly apostrophe, the centred ellipsis and the doubled 破折號.
+ * a curly apostrophe, the centred ellipsis and the doubled 破折號, and the radicals in place of characters.
  */
 export function norm(s: string): string {
-  return s
-    .normalize("NFKC")
+  return withoutRadicals(s.normalize("NFKC"))
     .replace(/[\u2018\u2019]/g, "'")
     .replace(/\u22ef/g, "...")
     .replace(/\u2014+/g, "\u2014")

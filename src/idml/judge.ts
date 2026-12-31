@@ -85,7 +85,7 @@ export function settle(page: PageCandidates, reply: unknown, isRefused = false):
   const decoration = found.decoration.filter(isLeft);
   const unsure: PageJudgement["unsure"] = apart(found.unsure.filter(isLeft).map((id) => byId.get(id)!)).map((ids) => ({ ids, reason: "unsure" }));
   const refused: PageJudgement["refused"] = [];
-  const taken = candidates.filter(({ isTaken }) => isTaken);
+  const taken = candidates.filter(({ isTaken, isBacking }) => isTaken && !isBacking);
   // Two that are parts of one whole are one picture.
   const named: (typeof found.pictures)[number][] = [];
   for (const one of found.pictures) {
@@ -96,7 +96,7 @@ export function settle(page: PageCandidates, reply: unknown, isRefused = false):
     else Object.assign(same, { kind: [same.kind, one.kind].find((kind) => kind === "diagram") ?? [same.kind, one.kind].find((kind) => kind !== "table") ?? "table", parts: [...new Set([...same.parts, ...parts])], caption: [...new Set([...(same.caption ?? []), ...(one.caption ?? [])])], words: [...new Set([...(same.words ?? []), ...(one.words ?? [])])] });
   }
   for (const { parts: told, kind, caption = [], words = [] } of named) {
-    const chosen = told.map((id) => byId.get(id)!);
+    const chosen = told.map((id) => byId.get(id)!).filter(({ isBacking }) => !isBacking);
     const own = chosen.filter(({ isTaken }) => !isTaken);
     // The book has it already.
     if (!own.length) continue;

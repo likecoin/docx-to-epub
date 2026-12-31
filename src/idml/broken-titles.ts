@@ -1,16 +1,16 @@
 import type { ReportItem } from "../types.js";
-import { PROSE, TITLE_CHARS, chainFrom, isLatinGap, isMatter, isNextTitle, isNumber, joinedTitle, nameAfterNumber, type Level, type Titles } from "./headings.js";
+import { PROSE, TITLE_CHARS, chainFrom, isLatinGap, isMatter, isNextTitle, isNumber, nameAfterNumber, type Level, type Titles } from "./headings.js";
 import { lettersOf, reachIn } from "./print.js";
 import type { IdmlBook } from "./read.js";
 import { numberOfPara, textOf } from "./stories.js";
-import { told } from "./structure.js";
+import { titleText, told } from "./structure.js";
 
 /** The lines of one title are no further apart than this, in their size. */
 const PITCH = 2.2;
 /** A line this wide, to the widest on its page, was broken for want of room, and has no space after it. */
 const WIDE = 0.85;
 
-type Book = Pick<IdmlBook, "infos" | "paragraphs" | "print" | "joined" | "gaps" | "isVertical" | "parted" | "unproven">;
+type Book = Pick<IdmlBook, "infos" | "paragraphs" | "print" | "joined" | "gaps" | "isVertical" | "parted" | "unproven" | "subtitled">;
 
 const lettersAt = ({ paragraphs }: Pick<Book, "paragraphs">, at: number): string => lettersOf(textOf(paragraphs[at]!));
 
@@ -60,7 +60,7 @@ export function joinTitles(book: Book, first: number, second: number): void {
  * Parts a title again where lines were joined to it `byHand`, each of which is then what it was; without any, into the lines
  * it was joined from, each a title where the first is. Gives the lines that are apart from now on.
  */
-export function partTitle(book: Pick<Book, "infos" | "joined" | "gaps" | "parted" | "unproven">, first: number, byHand: ReadonlySet<number> = new Set()): number[] {
+export function partTitle(book: Pick<Book, "infos" | "joined" | "gaps" | "parted" | "unproven" | "subtitled">, first: number, byHand: ReadonlySet<number> = new Set()): number[] {
   const { infos, joined, gaps } = book;
   const chain = chainFrom(joined, first);
   const links = chain.slice(1).map((at, i) => [chain[i]!, at] as const);
@@ -70,6 +70,7 @@ export function partTitle(book: Pick<Book, "infos" | "joined" | "gaps" | "parted
     joined.delete(before);
     gaps.delete(at);
     book.unproven?.delete(before);
+    book.subtitled?.delete(before);
     book.parted = new Set([...(book.parted ?? []), before]);
     if (!added.length) infos[at]!.headingLevel ||= infos[first]!.headingLevel;
   }
@@ -85,7 +86,7 @@ const CLOSES = 3;
 /** Four digits in brackets say when, and are of no section. */
 const YEAR = /^[\d０-９〇零○一二三四五六七八九]{4}年?$/;
 /** How a line is set, which the lines of one title share. */
-const lookAt = ({ infos }: Pick<Book, "infos">, at: number): string => [infos[at]!.styleName, infos[at]!.fontSizePt, infos[at]!.bold].join("|");
+export const lookAt = ({ infos }: Pick<Book, "infos">, at: number): string => [infos[at]!.styleName, infos[at]!.fontSizePt, infos[at]!.bold].join("|");
 const isBeside = ({ paragraphs }: Pick<Book, "paragraphs">, first: number, second: number): boolean => paragraphs[first]!.page === paragraphs[second]!.page && paragraphs[first]!.story === paragraphs[second]!.story;
 const isLeftOpen = (text: string): boolean => /[（(][^（()）]*$/.test(text);
 
@@ -188,6 +189,6 @@ export function unprovenItems({ infos, paragraphs, print, match, gaps, joined, u
   const own = titles.filter((title) => title.some((at) => unproven?.has(at) && title.includes(joined.get(at)!)));
   return told("titles-joined", `有 ${own.length} 個標題印成兩行，樣式相同，已合成一個標題。如果是兩個標題，請回到標題的步驟分開`, own.map((title) => ({
     number: print[paragraphs[title[0]!]!.place?.page ?? -1]?.number ?? numberOfPara(paragraphs[title[0]!]!, (page) => print[page + match.offset]?.number ?? null),
-    said: `「${joinedTitle(title.map((at) => ({ text: infos[at]!.text, gap: gaps.get(at) })))}」`,
+    said: `「${titleText({ infos, gaps }, title)}」`,
   })));
 }

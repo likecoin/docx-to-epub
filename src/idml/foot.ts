@@ -6,7 +6,7 @@ import { append, pagesOf } from "./lists.js";
 import { unmarked } from "./marks.js";
 import { lettersOf } from "./print.js";
 import type { BookPara } from "./read.js";
-import { numberOfPara, excerptOn, isRun, joined, ornamentSize, replaced, runsBefore, runsOf, textOf } from "./stories.js";
+import { excerpt, excerptOn, isRun, joined, numberOfPara, ornamentSize, pageName, replaced, runsBefore, runsOf, splitAt, textOf } from "./stories.js";
 import type { Inline, LeftOut, StoryPara, TypedNote } from "./types.js";
 
 /** Notes are set this much smaller than the text. */
@@ -221,6 +221,45 @@ function notesIn(paragraphs: BookPara[], body: number, isMarked: (n: number, pag
   return out;
 }
 
+/** Whether a paragraph opens with a number set above the line, as only a note does. */
+const opensRaised = (para: BookPara): boolean => para.inlines.filter(isRun).filter(({ text }) => text.trim()).slice(0, 1).some((one) => isRaised(one) && /^\s*[0-9０-９]/.test(one.text));
+
+/**
+ * Parts the notes that stand one after another in a paragraph of a small frame, each a paragraph from now on. Gives what each of those paragraphs is parted into.
+ * A number begins one where it is raised, counts on from the last, comes after a sign or a space, and the text has a mark of it.
+ */
+function partRunIn(paragraphs: BookPara[], body: number, isMarked: (n: number, page: number) => boolean): string[][] {
+  const parted: string[][] = [];
+  for (let index = paragraphs.length - 1; index >= 0; index -= 1) {
+    const para = paragraphs[index]!;
+    if (!para.isPlaced || para.isPicture || para.isCaption || para.table !== null || para.cells || !para.size || para.size >= body * SMALL) continue;
+    const text = textOf(para);
+    let last = startOf(para)?.n;
+    if (last === undefined) continue;
+    const cuts: number[] = [];
+    let at = 0;
+    for (const one of para.inlines) {
+      const before = text.slice(0, at);
+      const n = isRun(one) && isRaised(one) ? /^\s*([0-9０-９]{1,3})\s*$/.exec(one.text)?.[1] : undefined;
+      if (n && Number(n.normalize("NFKC")) === last + 1 && /[\p{P}\s]$/u.test(before) && isMarked(last + 1, para.page)) {
+        last += 1;
+        cuts.push(at);
+      }
+      at += textOf({ inlines: [one] }).length;
+    }
+    if (!cuts.length) continue;
+    const own = [0, ...cuts].map((from, i): BookPara => {
+      const [, rest] = splitAt(para.inlines, from);
+      const [inlines] = splitAt(rest, (cuts[i] ?? at) - from);
+      const letters = lettersOf(text.slice(0, from)).length;
+      return { ...para, inlines, place: para.place && { ...para.place, at: para.place.at + letters }, ...(i && { opensPage: false, number: undefined }) };
+    });
+    paragraphs.splice(index, 1, ...own);
+    parted.push(own.map(textOf));
+  }
+  return parted;
+}
+
 /** The number a line of a list of notes opens with, which nothing may part from its words. */
 function listStart(para: BookPara, isDrawnToo = true): ReturnType<typeof noteStart> {
   // InDesign may draw it, and the file has no letter of that.
@@ -323,13 +362,35 @@ function pageFeet(paragraphs: BookPara[], nameOf: (page: number) => string): Set
 /** So many tell that they are no notes. */
 const FEET = 3;
 
+/** So many signs that count up from one are of notes, whatever others the book has. */
+const COUNTING = 3;
+/** So many letters before a sign tell where it is. */
+const BEFORE = 16;
+
+/** The numbers in circles that end a clause of the text, as those of notes do and those that list what it says do not, by paragraph. `isUsual` tells whether notes of the book have such. */
+function marksAlone(paragraphs: BookPara[], isUsual: boolean, notes: ReadonlySet<StoryPara>): { para: BookPara; signs: { sign: string; n: number; before: string }[] }[] {
+  const found = paragraphs.flatMap((para) => {
+    if (para.table !== null || para.isPicture || para.isCaption || notes.has(para)) return [];
+    const text = textOf(para);
+    const signs = [...text.matchAll(CIRCLED_SIGN)].flatMap(({ 0: sign, index }) => {
+      const before = text.slice(0, index).trim();
+      return before && /^\s*(?:$|[\p{P}\n])/u.test(text.slice(index + 1)) && /[\p{L}\p{N}。！？」』”）)》]$/u.test(before) ? [{ sign, n: circledNumber(sign)!, before: before.slice(-BEFORE) }] : [];
+    });
+    return signs.length ? [{ para, signs }] : [];
+  });
+  const all = found.flatMap(({ signs }) => signs.map(({ n }) => n));
+  return isUsual || (all.length >= COUNTING && all.every((n, i) => n === i + 1)) ? found : [];
+}
+
 /**
  * Makes notes of the book of those typed at the foot of its pages or the end of its chapters, where each has one mark in the text and each mark one note.
  * Of those without one, the ones at the foot of a page go to the end of their chapter, as `isLooseNote`, and the others stay. All are told of.
  */
-export function linkTypedNotes(paragraphs: BookPara[], notes: Map<string, StoryPara[]>, { body, pageOf, nameOf, numberOf }: { body: number; pageOf: PageOf; nameOf: (page: number) => string; numberOf: (page: number) => number | null }): { leftOut: LeftOut[]; report: ReportItem[]; typedNotes: TypedNote[]; numbers: Map<string, number>; titles: Map<string, NoteTitle>; bodies: BookPara[] } {
-  const all = paragraphs.flatMap((para) => marksIn(para, pageOf));
+export function linkTypedNotes(paragraphs: BookPara[], notes: Map<string, StoryPara[]>, { body, pageOf, nameOf, numberOf }: { body: number; pageOf: PageOf; nameOf: (page: number) => string; numberOf: (page: number) => number | null }): { leftOut: LeftOut[]; report: ReportItem[]; typedNotes: TypedNote[]; parted: string[][]; numbers: Map<string, number>; titles: Map<string, NoteTitle>; bodies: BookPara[] } {
   const isNear = (mark: Mark, page: number): boolean => mark.page <= page && mark.page >= page - BEHIND;
+  const seen = paragraphs.flatMap((para) => marksIn(para, pageOf));
+  const parted = partRunIn(paragraphs, body, (n, page) => seen.some((mark) => mark.n === n && isNear(mark, page) && !(mark.para.isPlaced && mark.para.page === page && startOf(mark.para))));
+  const all = parted.length ? paragraphs.flatMap((para) => marksIn(para, pageOf)) : seen;
   const lists = noteLists(paragraphs);
   const listed = new Set(lists.flatMap(({ notes: own }) => own.flatMap(({ paragraphs: parts }) => parts)));
   const feet = pageFeet(paragraphs, nameOf);
@@ -381,7 +442,9 @@ export function linkTypedNotes(paragraphs: BookPara[], notes: Map<string, StoryP
   pair(rows.filter(({ found }) => found.length));
   const others = typed.filter(({ since }) => since === undefined).map((note) => ({ note, found: free(note, (mark) => mark.page === note.page) }));
   pair(others.filter(({ found }) => found.length));
-  pair([...rows, ...others].filter(({ found }) => !found.length).map(({ note }) => ({ note, found: free(note, (mark) => isBefore(mark, note)) })));
+  // Where a sheet of the PDF has two pages, the notes of both may be on one, and the sheet before may have the same numbers.
+  pair(others.filter(({ found }) => !found.length).map(({ note }) => ({ note, found: free(note, (mark) => mark.page <= note.page && numberOf(mark.page) !== null && numberOf(mark.page) === numberOf(note.page)) })).filter(({ found }) => found.length));
+  pair([...rows, ...others].filter(({ note, found }) => !found.length && !linked.has(note)).map(({ note }) => ({ note, found: free(note, (mark) => isBefore(mark, note)) })));
   const paired = new Set(pairs.flatMap(({ note }) => note.paragraphs));
   /** Whether the notes of a list have marks of another kind, so that numbers in circles only count what the text says. */
   const isRaisedIn = ({ text: of, notes: listNotes }: NoteList): boolean => listNotes.filter(({ n }) => marks.some((mark) => mark.n === n && of.has(mark.para))).length * 2 >= listNotes.length;
@@ -413,7 +476,7 @@ export function linkTypedNotes(paragraphs: BookPara[], notes: Map<string, StoryP
   }));
   const places = new Set([...linked].map(frameOf));
   // A list of numbered lines in a small frame is none, unless it says so or others beside it are.
-  const loose = typed.filter((note) => !linked.has(note) && !inUntitled.has(note.paragraphs[0]!) && (places.has(frameOf(note)) || note.since !== undefined || (!note.number && NAMED.test(note.prefix))));
+  const loose = typed.filter((note) => !linked.has(note) && !inUntitled.has(note.paragraphs[0]!) && (places.has(frameOf(note)) || note.since !== undefined || opensRaised(note.paragraphs[0]!) || (!note.number && NAMED.test(note.prefix))));
 
   // Numbers that count up and are of no note may be the marks of notes that were not known.
   const lone = text.filter((mark) => !pairs.some((one) => one.mark === mark) && mark.para.table === null && !mark.para.isPicture && !NO_MARK.test(runsOf(mark.para).slice(0, mark.at)));
@@ -526,6 +589,13 @@ export function linkTypedNotes(paragraphs: BookPara[], notes: Map<string, StoryP
       detail: [...shownSmall].map((para) => excerptOn(numberOf(para.page), para)).join("\n"), pages: pagesOf(unlinked.flatMap(({ para }) => numberOfPara(para, numberOf) ?? [])),
     });
   }
+  const alone = marksAlone(paragraphs, pairs.some(({ mark }) => circledNumber(mark.text.trim()) !== null || !!mark.shapes), new Set([...loose, ...kept].flatMap(({ paragraphs: parts, number, row }) => [...parts, ...(number ? [number] : []), ...(row ? [row] : [])])));
+  if (alone.length) {
+    report.push({
+      level: "yellow", code: "note-mark-alone", message: `正文有 ${alone.reduce((sum, { signs }) => sum + signs.length, 0)} 個註號找不到註釋，已照原樣保留，沒有連結，請核對`,
+      detail: alone.map(({ para, signs }) => `${pageName(numberOfPara(para, numberOf))}：${signs.map(({ sign }) => sign).join("、")}，${excerpt(signs[0]!.before)}之後`).join("\n"), pages: pagesOf(alone.flatMap(({ para }) => numberOfPara(para, numberOf) ?? [])),
+    });
+  }
   const after = lists.flatMap(({ rest: [first] }) => (first ? [first] : []));
   if (after.length) {
     report.push({
@@ -533,5 +603,5 @@ export function linkTypedNotes(paragraphs: BookPara[], notes: Map<string, StoryP
       detail: after.map((para) => excerptOn(numberOf(para.page), para)).join("\n"), pages: pagesOf(after.flatMap((para) => numberOfPara(para, numberOf) ?? [])),
     });
   }
-  return { leftOut, report, typedNotes, numbers, titles, bodies };
+  return { leftOut, report, typedNotes, parted, numbers, titles, bodies };
 }

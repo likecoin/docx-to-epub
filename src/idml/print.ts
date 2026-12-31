@@ -24,6 +24,8 @@ export interface PrintedPage {
   y: number[];
   /** How many letters the PDF's page draws before each of them. */
   before?: number[];
+  /** Where letters are drawn once more over the same ones, and how many are drawn before each. */
+  again?: { x: number; y: number; before: number }[];
   /** How many letters the PDF's page has in all. */
   drawn?: number;
   /** The page of the PDF, counted from 1. */
@@ -249,12 +251,16 @@ export async function readPrint(source: PdfSource, size: { width: number; height
       if (!marked && !dashes.length) continue;
       const first = drawn;
       drawn += letters.length;
-      if (isAgain(item)) continue;
+      const isSame = isAgain(item);
       const [across, down] = lengthOf(item);
       const x = transform[4]! - x0;
       const y = y1 - transform[5]! - top;
       const at = halves.findIndex((half) => x >= half - MARGIN && x <= half + size.width + MARGIN);
       if (at < 0 || y < -MARGIN || y > size.height + MARGIN) continue;
+      if (isSame) {
+        (pages[at]!.again ??= []).push(...Array.from(letters, (_, i) => ({ x: x - halves[at]! + (across * i) / letters.length, y: y + (down * i) / letters.length, before: first + i })));
+        continue;
+      }
       pages[at]!.dashes!.push(...dashes.map((one) => ({ ...one, at: pages[at]!.x.length + one.at })));
       texts[at]!.push(marked);
       for (let i = 0; i < letters.length; i += 1) {
@@ -505,7 +511,7 @@ export function compareWithPrint({ paragraphs, notes, leftOut, layout, print, ma
   const printedOf = (page: number): number => print[page + match.offset]?.number ?? 0;
   const pageOf = (page: number): string => (printedOf(page) ? `PDF 第 ${printedOf(page)} 頁` : `INDD 第 ${layout.pages[page]?.label ?? "?"} 頁`);
   // What is kept apart in one paragraph is printed apart.
-  const own = paragraphs.flatMap((para) => (para.cells ?? [para]).map((one) => ({ para, letters: lettersOf(textOf(one)) })));
+  const own = paragraphs.filter(({ isOfMaster }) => !isOfMaster).flatMap((para) => (para.cells ?? [para]).map((one) => ({ para, letters: lettersOf(textOf(one)) })));
   const bodies = [...notes.values()].flat().map((para) => lettersOf(textOf(para)));
   const texts = [...own.map(({ letters }) => letters), ...bodies, ...[...leftOut, ...new Set(noteTitles.values())].map(({ text }) => lettersOf(text))];
   const words = texts.join("");

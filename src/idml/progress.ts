@@ -9,7 +9,7 @@ export interface IdmlProgress {
   stage: IdmlStage;
   /** How many are done, with `total`; neither is there where they cannot be counted. */
   done?: number;
-  /** It may go up, as a page to be judged may bring in the one it faces. */
+  /** The same through a stage. Not all may need doing, so `done` may go up to it at once at the end. */
   total?: number;
 }
 

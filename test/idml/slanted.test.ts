@@ -12,10 +12,17 @@ describe("slanted words", () => {
     expect(html([text("他說："), text("「等了 3 天……」", true)])).toBe('他說：<span class="kfont">「等了 3 天……」</span>');
   });
 
-  it("take along a sign or a number that is set apart from them", () => {
-    expect(html([text("「", true), text("……晨霧……"), text("」", true)])).toBe('<span class="kfont">「</span>……晨霧……<span class="kfont">」</span>');
+  it("take along a number that is set apart from them, and a sign only beside words", () => {
+    expect(html([text("「", true), text("……晨霧……"), text("」", true)])).toBe("「……晨霧……」");
+    expect(html([text("「", true), text("晨霧", true), text("」", true)])).toBe('<span class="kfont">「</span><span class="kfont">晨霧</span><span class="kfont">」</span>');
     expect(html([text("1945", true), text("年", true)])).toBe('<span class="kfont">1945</span><span class="kfont">年</span>');
     expect(html([text("1945", true)])).toBe('<span class="italic">1945</span>');
+  });
+
+  it("leave signs that only are in another font as the text is", () => {
+    const kai = (words: string): Inline => text(words, false, "k");
+    expect(html([text("他來了"), kai("？"), text("誰也不知道"), kai("！")])).toBe("他來了？誰也不知道！");
+    expect(html([text("他說"), kai("「"), kai("晨霧"), kai("」")])).toBe('他說<span class="kfont">「</span><span class="kfont">晨霧</span><span class="kfont">」</span>');
   });
 
   it("stay slanted where they are foreign, also among Chinese", () => {

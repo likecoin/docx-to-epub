@@ -12,13 +12,16 @@ export const told = (code: string, message: string, own: { number: number | null
   level: "yellow", code, message, detail: own.map(({ number, said }) => `${pageName(number)}${said}`).join("\n"), pages: pagesOf(own.flatMap(({ number }) => number ?? [])),
 }] : []);
 
+/** The words of a title of one or more lines. */
+export const titleText = ({ infos, gaps }: Pick<IdmlBook, "infos" | "gaps">, own: number[]): string => joinedTitle(own.map((at) => ({ text: infos[at]!.text, gap: gaps.get(at) })));
+
 /** An entry whose number says no more, as 14 山谷, called what it is. */
 const withUnit = (entry: string): string => entry.replace(/^\s*([\d〇零一二三四五六七八九十百]+)[\s、.．:：]+/, "第 $1 章　");
 
 /** The chapters that the printed list of contents numbers and no title of the book is, as print may set a name in a way that none was seen. `titles` are the paragraphs of each. */
 export function unmatchedItems(book: Book, titles: number[][]): ReportItem[] {
-  const { infos, contents, gaps } = book;
-  const texts = titles.map((own) => joinedTitle(own.map((index) => ({ text: infos[index]!.text, gap: gaps.get(index) }))));
+  const { infos, contents } = book;
+  const texts = titles.map((own) => titleText(book, own));
   const names = texts.map(lettersOf);
   const keys = new Set(names.map(sortedLetters));
   /** A line without what is told as its name, which leaves its number. */
@@ -33,6 +36,8 @@ export function unmatchedItems(book: Book, titles: number[][]): ReportItem[] {
   });
   const others = texts.map(numbered).filter(({ name }) => name);
   const missed = [...contents].sort((a, b) => a - b).flatMap((index) => infos[index]!.text.split("\n").flatMap((line) => {
+    // The page numbers of several lines, as 164 170 177, name nothing.
+    if (/^[\d０-９\s]+$/.test(line)) return [];
     const entry = numbered(withoutFolio(line).trim());
     const all = entry.number + entry.name;
     // Either may say more than the other, as who wrote it, and in another order.

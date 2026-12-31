@@ -109,6 +109,8 @@ export interface Layout {
   frames: TextFrame[];
   graphics: Graphic[];
   shapes: DrawnShape[];
+  /** The shapes filled with the white of the paper, which hides what is under it. */
+  papers: Pick<DrawnShape, "page" | "box" | "overprints">[];
   /** The stories of frames that no page prints, and why. */
   unprinted: Map<string, "hidden" | "pasteboard" | "master">;
   hiddenLayers: Set<string>;
@@ -195,7 +197,7 @@ export function readLayout(pkg: IdmlPackage, styles: IdmlStyles): Layout {
       .map((layer) => layer.getAttribute("Self") ?? ""),
   );
   const layout: Layout = {
-    pages: [], frames: [], graphics: [], shapes: [], unprinted: new Map(), hiddenLayers,
+    pages: [], frames: [], graphics: [], shapes: [], papers: [], unprinted: new Map(), hiddenLayers,
     isRightToLeft: /PageBinding="RightToLeft"/.test(pkg.preferences),
   };
   for (const [, story] of pkg.masters.join("").matchAll(/\bParentStory="([^"]+)"/g)) layout.unprinted.set(story!, "master");
@@ -250,10 +252,13 @@ function readSpread(spread: Element, layout: Layout, threads: Map<string, { fram
     const isFilled = colour === fill && !childElements(item).some(isItem);
     const filled = isFilled && { fill: { tint: percent >= 0 ? percent / 100 : 1, story: FRAMES.has(item.localName!) ? (item.getAttribute("ParentStory") ?? "") : null } };
     // One over the fold is on both pages.
-    if (colour) for (const page of placed.pages) {
+    const overprints = set.get("OverprintFill") === "true" && { overprints: true as const };
+    const isPaper = !!fill && fill !== "Swatch/None" && fill !== colour;
+    if (colour || isPaper) for (const page of placed.pages) {
       const { left, top, width, height } = layout.pages[page]!;
       const box = clipped(shifted(placed.box, from.left - left, from.top - top), { x0: 0, y0: 0, x1: width, y1: height });
-      layout.shapes.push({ page, box, isLine: Math.min(x1 - x0, y1 - y0) <= LINE, colour, isOutline: colour !== fill, ...filled });
+      if (isPaper) layout.papers.push({ page, box, ...overprints });
+      if (colour) layout.shapes.push({ page, box, isLine: Math.min(x1 - x0, y1 - y0) <= LINE, colour, isOutline: colour !== fill, ...filled, ...overprints });
     }
   };
 

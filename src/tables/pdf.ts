@@ -31,6 +31,18 @@ export interface PdfPage {
   isMissing?: boolean;
 }
 
+/** An area painted in one solid colour that lets nothing under it show. */
+export interface PdfCover {
+  /** How many letters are drawn before it. */
+  under: number;
+  /** Its outlines, each as the x and y of its corners in turn. */
+  outlines: number[][];
+  /** Whether what is within two of them is out of it, as in a hole. */
+  isEvenOdd: boolean;
+  /** What shows of it, as [left, bottom, right, top]. */
+  box: number[];
+}
+
 /** Where a page's pictures stand, each as [left, bottom, right, top] in the coordinates of its text. */
 export interface PdfPictures {
   /** As much of each as shows. */
@@ -41,6 +53,8 @@ export interface PdfPictures {
   sizes?: (number[] | null)[];
   /** How many letters are drawn before each of `images`, which hides those under it; 0 when it lets them show. */
   hides?: number[];
+  /** The areas painted over letters in one solid colour, after so many letters each. */
+  covers?: PdfCover[];
   /** How many letters the page draws in all, as `hides` counts them. */
   letters?: number;
   /** Shapes with curves or slanted lines, which may be pictures too. */

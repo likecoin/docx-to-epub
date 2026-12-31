@@ -407,10 +407,10 @@ export interface Cut {
   isTurned?: boolean;
 }
 
-/** What was read of the pictures on a book's pages, as reading a page takes long. */
+/** What was read of the pictures on a book's pages, as reading a page takes long, without the outlines that only reading the book asks for. */
 const pages = new WeakMap<IdmlBook, Map<number, Promise<PdfPictures>>>();
 export async function picturesOn(book: IdmlBook, pdf: PdfSource, number: number): Promise<PdfPictures | undefined> {
-  return book.cleared.get(number) ?? (pdf.pictures && remembered(pages, book, number, () => pdf.pictures!(number)));
+  return book.cleared.get(number) ?? (pdf.pictures && remembered(pages, book, number, async () => ({ ...(await pdf.pictures!(number)), covers: undefined })));
 }
 
 /** What was cut out of a book, kept however often it is built, as that takes longest and no choice changes it. */

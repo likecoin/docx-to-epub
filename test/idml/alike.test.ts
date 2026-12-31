@@ -47,13 +47,13 @@ const say = ({ candidates }: PageCandidates, isKept: boolean): unknown => {
   return { pictures: isKept ? ids.map((id) => ({ parts: [id], kind: "plate", caption: [], words: [] })) : [], decoration: isKept ? [] : ids, unsure: [] };
 };
 
-async function build({ book, pdf }: { book: IdmlBook; pdf: PdfSource }, kept: Record<number, boolean>): Promise<IdmlBuildResult> {
+async function build({ book, pdf }: { book: IdmlBook; pdf: PdfSource }, kept: Record<number, boolean>, onProgress?: Parameters<typeof buildIdmlWith>[0]["onProgress"]): Promise<IdmlBuildResult> {
   const judged: JudgedPage[] = [];
   for (const [number, isKept] of Object.entries(kept)) {
     const page = await pageCandidates(book, pdf, Number(number));
     judged.push({ page, reply: say(page, isKept) });
   }
-  return buildIdmlWith({ book, pdf, meta, judged, structure: book.infos.flatMap(({ index, text }) => (/^第.章/.test(text) ? [{ index, role: "h1" as const }] : [])) }, await nodeImageProcessor());
+  return buildIdmlWith({ book, pdf, meta, judged, onProgress, structure: book.infos.flatMap(({ index, text }) => (/^第.章/.test(text) ? [{ index, role: "h1" as const }] : [])) }, await nodeImageProcessor());
 }
 const find = (built: IdmlBuildResult, code: string) => built.report.find((one) => one.code === code);
 
@@ -67,6 +67,14 @@ describe("a picture shown on several pages", () => {
     const none = await build(made, { 1: false });
     expect(none.counts).toMatchObject({ pictures: 0 });
     expect(find(none, "pictures-decoration")).toMatchObject({ message: expect.stringContaining("有 1 個"), detail: expect.stringContaining("PDF 第 1、3、5、7 頁：同一幅圖"), pages: [1, 3, 5, 7] });
+  });
+
+  it("is counted on all of them in the progress, whose total stays the same", async () => {
+    const told: { done?: number; total?: number }[] = [];
+    await build(await make(), { 1: true }, (one) => { if (one.stage === "cut-plates") told.push(one); });
+    expect([...new Set(told.map(({ total }) => total))]).toEqual([4]);
+    expect(told.map(({ done }) => done)).toEqual([...told.map(({ done }) => done)].sort((a, b) => a! - b!));
+    expect(told.at(-1)!.done).toBe(4);
   });
 
   it("is kept everywhere at the openings of chapters when one reply keeps it", async () => {

@@ -25,6 +25,8 @@ import { titleAligns } from "./title-aligns.js";
 import { navNames, oneGap } from "./nav-names.js";
 import { endPages } from "./end-pages.js";
 import { pageIn, tailItems, told, unmatchedItems } from "./structure.js";
+import { subtitleItems } from "./subtitles.js";
+import { boxesOverTitles, titleBoxItems } from "./title-boxes.js";
 import { DEEPEST } from "./title-groups.js";
 import { titleColour, unkeptItems } from "./unkept.js";
 import { groundItems } from "./grounds.js";
@@ -37,7 +39,7 @@ import { notesOfTables } from "./tables.js";
 import type { Opener } from "./openers.js";
 import { boxOn, gapOf } from "./layout.js";
 import { byReading } from "./order.js";
-import { ADJOINING, areAlike, gapUnder, saysSeveral } from "./pictures.js";
+import { ADJOINING, areAlike, gapUnder, isNumberedCaption, saysSeveral } from "./pictures.js";
 import { noteMarks, numberNotes } from "./note-numbers.js";
 import { lettersOf, pageAt } from "./print.js";
 import type { BookPara, IdmlBook } from "./read.js";
@@ -175,8 +177,8 @@ class Builder {
   private readonly inNotes = new Map<string, ImageRef[]>();
   private readonly ofNotes = new Set<BookPara | Plate>();
   private readonly captions: FlowCaptions["of"];
-  /** What opens its page now that the caption before it is with its picture. */
-  private readonly nowOpen = new Set<BookPara>();
+  /** What opens its page, or no longer does, since what was before it is elsewhere. */
+  private readonly opens = new Map<BookPara, boolean>();
   /** Where print has each picture, by how it is written. */
   private readonly shownAt = new Map<string, Pick<Plate, "page" | "box">>();
   /** The numbers the notes are shown by, where they are not counted through the book. */
@@ -276,7 +278,7 @@ class Builder {
     for (const index of bound) {
       const { opensPage, page } = paragraphs[index]!;
       const next = opensPage ? order.find(([at]) => at! > index && paragraphs[at!]!.page === page) : undefined;
-      if (next) this.nowOpen.add(paragraphs[next[0]!]!);
+      if (next) this.opens.set(paragraphs[next[0]!]!, true);
     }
     this.titleSizes = titleSizes(this.book, this.levels, order.filter(([index]) => this.levels[index!]! > 0));
     for (const index of contents) this.leave("contents", paragraphs[index]!);
@@ -313,6 +315,7 @@ class Builder {
       if (last >= 0 && own.some((index) => at(index) < last)) this.moveAfter(order, own.map((index) => paragraphs[index]!), paragraphs[order[last]![0]!]!);
     }
     const boxes = this.setting(order.filter(([index]) => !tables.has(index!)), imprint, isTitle);
+    this.boxesAfterTitles(order, imprint, isTitle);
     const inOrder = new Set(order.filter((group) => !isTitle(group) && !imprint.has(group[0]!)).map(([index]) => paragraphs[index!]!));
     const ofTables = notesOfTables(this.book, [...tables.values()]);
     const tableNotes = [...tables].map(([index, one]) => ({ index, notes: (ofTables.get(one) ?? []).filter((para) => inOrder.has(para)) })).filter(({ notes }) => notes.length);
@@ -361,7 +364,7 @@ class Builder {
       ].flatMap(({ number, inlines }) => brokenAddresses(inlines).map((said) => ({ number, said: `「${said}」` })))),
       ...tailItems(this.book, order, { title: isTitle, opener: (index) => this.openers.has(index), imprint, followed: (at) => placed.has(at) }),
     );
-    this.report.push(...unkeptItems(this.book, (index) => this.levels[index]! > 0, imprint, boxes, moved), ...groundItems({ count: boxes.grounded.length, pages: this.printedPages(boxes.grounded.map(({ own }) => own[0]!)), notes: notesUnder.length, notePages: this.printedPages(notesUnder) }, boxes.isGroundDesign), ...pageGroundItems(boxes.onTints, this.book.banners, (pages) => this.numbersOf(pages)), ...this.titleSigns(order.filter(isTitle).flat()), ...unprovenItems(this.book, order.filter(isTitle)));
+    this.report.push(...unkeptItems(this.book, (index) => this.levels[index]! > 0, imprint, boxes, moved), ...groundItems({ count: boxes.grounded.length, pages: this.printedPages(boxes.grounded.map(({ own }) => own[0]!)), notes: notesUnder.length, notePages: this.printedPages(notesUnder) }, boxes.isGroundDesign), ...pageGroundItems(boxes.onTints, this.book.banners, (pages) => this.numbersOf(pages)), ...this.titleSigns(order.filter(isTitle).flat()), ...unprovenItems(this.book, order.filter(isTitle)), ...subtitleItems(this.book, order.filter(isTitle)));
     let isImprint = false;
     let tableNumber = 0;
     const spacings: Spacing[] = [];
@@ -923,7 +926,29 @@ class Builder {
     if (isPicture(this.cur?.parts.at(-1))) this.push(PARTED);
   }
 
-  private readonly opensPage = (para: BookPara): boolean => para.opensPage || this.nowOpen.has(para);
+  private readonly opensPage = (para: BookPara): boolean => this.opens.get(para) ?? para.opensPage;
+
+  /** Puts what print has in a box over the title of a piece after that title. */
+  private boxesAfterTitles(order: number[][], imprint: Set<number>, isTitle: (group: number[]) => boolean): void {
+    const { paragraphs, listed } = this.book;
+    const found = boxesOverTitles(this.book, order, this.boxed, {
+      title: isTitle, other: (index) => imprint.has(index),
+      // The page of a title that goes in as a picture has all of it there.
+      piece: (group) => isTitle(group) && (this.openers.has(group[0]!) || listed.has(group[0]!)) && !group.some((index) => this.designs.has(paragraphs[index]!)),
+    });
+    this.report.push(...titleBoxItems(this.book, order, found));
+    for (const { from, at } of found.moved) {
+      const title = paragraphs[order[at]![0]!]!;
+      const own = order.slice(from, at).map(([index]) => paragraphs[index!]!);
+      const first = own[0]!;
+      // Who wrote the piece is told right under its title.
+      const under = order.slice(at + 1).map(([index]) => paragraphs[index!]!);
+      const count = under.findIndex((para) => !para.isByline && !para.isUnderTitle);
+      this.moveAfter(order, own, under[(count < 0 ? under.length : count) - 1] ?? title);
+      if (!this.opensPage(first)) continue;
+      this.opens.set(first, false).set(title, true);
+    }
+  }
 
   /** Keeps the pictures that a caption stands away from out of the box of the one it is of, unless it speaks of several. */
   private partFar(first: BookPara | undefined): void {
@@ -940,7 +965,7 @@ class Builder {
       if (!one) return;
       const box = onPage(one);
       // It may be set by any of those that are of the caption, as in rows of two.
-      if (own.length && gapUnder(box, frame) === null && own.every((other) => gapOf(box, other) > ADJOINING) && !(isOfTwo && own.length === 1 && areAlike(box, own[0]!))) {
+      if (own.length && gapUnder(box, frame, isNumberedCaption(textOf(first))) === null && own.every((other) => gapOf(box, other) > ADJOINING) && !(isOfTwo && own.length === 1 && areAlike(box, own[0]!))) {
         parts.splice(at + 1, 0, PARTED);
         return;
       }

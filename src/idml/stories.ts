@@ -1,3 +1,4 @@
+import { withoutRadicals } from "../text/radicals.js";
 import type { Element, Node } from "@xmldom/xmldom";
 import { hasHue, type readColours } from "./colours.js";
 import { childElements, parseXml } from "../docx/xml.js";
@@ -44,7 +45,7 @@ const ORNAMENT_HEIGHT = 40;
 const NONE: Properties = new Map();
 
 const cleaned = (text: string): string =>
-  text.replace(UNSEEN, (one) => (one === UNCODED ? one : "")).replace(/[\t\u00a0\u2000-\u200a\u202f\u205f]/g, " ");
+  withoutRadicals(text).replace(UNSEEN, (one) => (one === UNCODED ? one : "")).replace(/[\t\u00a0\u2000-\u200a\u202f\u205f]/g, " ");
 
 /** The words of several paragraphs as of one, kept apart. */
 export const gapped = (paragraphs: Pick<StoryPara, "inlines">[], isWithin = false): Inline[] => paragraphs.flatMap((para, i): Inline[] => (i ? [{ kind: "gap", ...(isWithin && { isWithin }) }, ...para.inlines] : para.inlines));

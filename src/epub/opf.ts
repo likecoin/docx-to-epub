@@ -58,6 +58,7 @@ export function contentOpf({ meta, lang, identifier, modified, sheetNames, chapt
     `    <dc:title id="main-title">${escapeHtml(meta.title)}</dc:title>\n`,
     element("dc:creator", meta.author),
     element("dc:publisher", meta.publisher),
+    meta.producer?.trim() ? `    <dc:contributor id="producer">${escapeHtml(meta.producer.trim())}</dc:contributor>\n    <meta refines="#producer" property="role" scheme="marc:relators">bkp</meta>\n` : "",
     element("dc:date", meta.date),
     element("dc:description", meta.description),
     ...(meta.tags ?? []).map((tag) => element("dc:subject", tag)),

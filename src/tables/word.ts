@@ -4,16 +4,12 @@ import { openDocx } from "../docx/package.js";
 import { paraNumbering } from "../docx/numbering.js";
 import { StyleResolver } from "../docx/styles.js";
 import { isInside, REMOVED_REVISIONS, W, childElements, contentElements, isOn, isUnreadBranch, isW, paraStyleId, symChar, wAttr, wChild, wChildren } from "../docx/xml.js";
+import { withoutRadicals } from "../text/radicals.js";
 
 /** Stands in a cell's text where Word shows a note's number, which the PDF has as text. */
 export const NOTE = "\u0001";
 /** Stands before a paragraph Word numbers by itself, whose number the PDF has as text. */
 export const NUMBER = "\u0002";
-
-// Radicals that look the same as a character, which PDFs made by macOS hold in its place. NFKC folds the
-// other block of them; these are from Unicode's EquivalentUnifiedIdeograph.
-const RADICALS = "⺝⺟⺠⺩⺫⻁⻄⻅⻆⻉⻋⻑⻓⻔⻘⻙⻚⻛⻜⻝⻢⻣⻤⻥⻦⻧⻨⻩⻬⻮⻰⻲⻳";
-const CHARACTERS = "月母民王目虎西见角贝车長长门青韦页风飞食马骨鬼鱼鸟卤麦黄齐齿龙亀龟";
 
 /** Characters with the marks that go on them, which become one where Unicode has one for both. */
 export const clusters = (text: string): string[] => text.match(/.[\p{M}\uff9e\uff9f\u1160-\u11ff]*/gsu) ?? [];
@@ -22,8 +18,7 @@ export const clusters = (text: string): string[] => text.match(/.[\p{M}\uff9e\uf
 const OWN_FORM = /[\u00bc-\u00be\u2120\u2122\u2150-\u215f\u2189\u2460-\u24ff\u3200-\u33ff\u{1f100}-\u{1f2ff}]/u;
 
 const cleanCluster = (cluster: string): string =>
-  (OWN_FORM.test(cluster) ? cluster : cluster.normalize("NFKC"))
-    .replace(/[\u2e80-\u2eff]/gu, (radical) => CHARACTERS[RADICALS.indexOf(radical)] ?? radical)
+  withoutRadicals(OWN_FORM.test(cluster) ? cluster : cluster.normalize("NFKC"))
     .replace(/[\s\u00ad\u200b-\u200f\u2028-\u202e\u2060-\u2064\ufeff]/gu, "")
     .replace(/[\u2010\u2011]/gu, "-");
 

@@ -191,13 +191,15 @@ function replyFor(page: PageCandidates, pairs: Map<Candidate, Candidate>, first:
 
 /** The pages that were not shown to a model, as an earlier one has the same pictures, with what its reply says of them. */
 export async function likeJudged(book: IdmlBook, pdf: PdfSource, judged: JudgedPage[]): Promise<JudgedPage[]> {
-  if (!judged.length) return [];
   const byNumber = new Map(judged.map((one) => [one.page.number, one]));
   const out: JudgedPage[] = [];
   for (const number of pagesToJudge(book)) {
     if (byNumber.has(number)) continue;
-    const like = await firstLike(book, pdf, number);
+    const like = judged.length ? await firstLike(book, pdf, number) : null;
     const first = like && byNumber.get(like.first);
+    const page = first ? undefined : await candidatesOn(book, pdf, number);
+    // With nothing but what sentences are printed on, there was nothing to ask.
+    if (page && !page.candidates.some(isOpen) && page.candidates.some(({ isBacking }) => isBacking)) out.push({ page, reply: { pictures: [], decoration: [], unsure: [] } });
     if (first) out.push({ page: like.page, reply: replyFor(like.page, like.pairs, first.page, first.reply), ...(first.isRefused && { isRefused: true }) });
   }
   return out;

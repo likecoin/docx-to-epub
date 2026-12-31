@@ -7,7 +7,7 @@ import { judgeItems, largerOf, partOf, settle } from "../../src/idml/judge.js";
 import { areaOf } from "../../src/idml/layout.js";
 import { lappedIn, photographIn } from "../../src/idml/lapped.js";
 import { judgedScale, numberedPage } from "../../src/idml/numbered.js";
-import { cutPlates, placeOf, type JudgedPage, type Plates } from "../../src/idml/plates.js";
+import { cutPlates, mostToCut, placeOf, type JudgedPage, type Plates } from "../../src/idml/plates.js";
 import { originsOf, type Origin } from "../../src/idml/origins.js";
 import { readLayout } from "../../src/idml/layout.js";
 import { cropped, cutter, isRunningLine, runningLines } from "../../src/idml/capture.js";
@@ -670,7 +670,10 @@ describe("the pictures a model chose", () => {
     const book = await readIdml({ idml, pdf });
     const page = await pageCandidates(book, pdf, 2);
     const reply = saying([{ parts: page.candidates.filter(({ box, kind }) => kind === "picture" && box.x1 - box.x0 > 300).map(({ id }) => id), kind: "diagram" }], page.candidates.filter(({ box, kind }) => kind !== "text" && box.x1 - box.x0 <= 300).map(({ id }) => id));
-    const { plates } = await cutPlates(book, pdf, await nodeImageProcessor(), [{ page, reply }], new Set(), 0);
+    const done: number[] = [];
+    const { plates } = await cutPlates(book, pdf, await nodeImageProcessor(), [{ page, reply }], new Set(), 0, { onDone: (n) => done.push(n) });
+    // Both pages are counted from the first.
+    expect([mostToCut(book, [{ page, reply }]), done]).toEqual([2, [0, 1, 2]]);
     // Beside the small one on it.
     const [map, ...others] = plates.filter(({ words }) => words.length);
     expect(others).toEqual([]);

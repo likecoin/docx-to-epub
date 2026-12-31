@@ -158,6 +158,7 @@ function withPages(layout: Layout, lacks: { page: number; count: number }[]): { 
       ...layout, pages, frames,
       graphics: layout.graphics.map((one) => ({ ...one, page: to(one.page), pages: one.pages.map(to), ...(one.bled && { bled: one.bled.map(to) }) })),
       shapes: layout.shapes.map((one) => ({ ...one, page: to(one.page) })),
+      papers: layout.papers.map((one) => ({ ...one, page: to(one.page) })),
     },
   };
 }

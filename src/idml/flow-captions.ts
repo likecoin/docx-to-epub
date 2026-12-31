@@ -1,6 +1,6 @@
 import { mainOf } from "./lists.js";
 import { areaOf, around, boxOn, gapOf, holds, overlap } from "./layout.js";
-import { areAlike, arePaired, gapUnder, isShort, namesTwo, saysSeveral } from "./pictures.js";
+import { areAlike, arePaired, gapUnder, isNumberedCaption, isShort, namesTwo, saysSeveral } from "./pictures.js";
 import type { Plate } from "./plates.js";
 import { letterBox, lettersOf, reachIn } from "./print.js";
 import type { BookPara, IdmlBook } from "./read.js";
@@ -31,6 +31,8 @@ interface Shown {
   isFree: boolean;
 }
 
+/** So many captions together on a page are a list of the pictures. */
+const LISTED = 3;
 /** Two pictures as near to a caption as this leave it unsure whose it is, in points. */
 const ALIKE = 5;
 /** So many times nearer to one picture than to the next, a caption is of that one. */
@@ -118,6 +120,10 @@ export function flowCaptions(book: IdmlBook, pictures: ReadonlyMap<string, Graph
     else of.set(found, [index]);
   }
   const ofTwo = captionsOfTwo(paragraphs, all, { of, grouped });
+  // What begins with the number of a picture, in a frame of its own or set otherwise than the text, says itself that it is a caption.
+  const settled = new Set([...unsure, ...[...of.values()].flat()]);
+  const alone = paragraphs.flatMap((para, index) => (isNumberedCaption(textOf(para)) && !settled.has(index) && !para.isCaption && !para.isOfText && para.table === null && !gone.has(index) && !isOther(index) && (para.isPlaced || styleOf(para) !== usual) ? [index] : []));
+  const unbound = alone.filter((index) => alone.filter((at) => paragraphs[at]!.story === paragraphs[index]!.story && paragraphs[at]!.page === paragraphs[index]!.page).length < LISTED);
   const line = (index: number): { number: number | null; said: string } => ({ number: pageIn(book, index), said: excerpt(textOf(paragraphs[index]!).trim()) });
   const bound = [...of.values()].flat().sort((a, b) => a - b);
   return {
@@ -127,6 +133,7 @@ export function flowCaptions(book: IdmlBook, pictures: ReadonlyMap<string, Graph
     report: [
       ...told("captions-in-text", `有 ${bound.length} 段排在正文裏的圖說，已按樣式和位置放到所屬的圖下面`, bound.map(line)).map((item) => ({ ...item, level: "green" as const })),
       ...told("captions-unsure", `有 ${unsure.length} 段文字的樣式與圖說相同，但未能確定屬於哪一幅圖，已留在正文，請核對`, unsure.map(line)),
+      ...told("caption-unbound", `有 ${unbound.length} 條圖說找不到所屬的圖，已留在正文，請核對圖和圖說的位置`, unbound.map(line)),
       ...told("captions-of-two", `有 ${ofTwo.length} 條圖說可能同時說兩張大小相近的圖，請核對圖說屬於一張還是兩張`, ofTwo.map(line)),
     ],
   };

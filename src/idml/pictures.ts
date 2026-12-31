@@ -315,6 +315,12 @@ export function strayItems(stray: StrayPicture[]): ReportItem[] {
 
 const CAPTION_CHARS = 200;
 export const CAPTION_GAP = 30;
+/** One that begins with the number of its picture may be longer, and further from it. */
+const [NUMBERED_CHARS, NUMBERED_GAP] = [400, 48];
+const NUMERALS = "[\\d０-９〇一二三四五六七八九十百]+";
+const NUMBERED = new RegExp(`^\\s*[（(【]?\\s*(?:(?:圖|图|照片|相片)\\s*${NUMERALS}(?:[-–.．]${NUMERALS})*|fig(?:ure|\\.)?\\s*\\d+(?:[-–.]\\d+)*)\\s*[、，:：.．｜|）)】\\s]`, "i");
+/** Whether a text begins with the number of a picture and a sign after it, as 圖九、, which one that only speaks of it does not. */
+export const isNumberedCaption = (text: string): boolean => NUMBERED.test(text);
 /** Of two pictures a caption is as near to, it belongs to the one above. */
 const BESIDE = 5;
 
@@ -330,24 +336,26 @@ export function byCaption(graphic: Graphic, layout: Layout, framesOn: (page: num
   return own.find(({ page, box }) => captionOf(box, framesOn(page))) ?? graphic;
 }
 
-/** The words in a frame of their own that stand by a picture. */
-export function captionOf<T extends { box: Box; paragraphs: StoryPara[] }>(picture: Box, frames: T[]): T | null {
+/** The words in a frame of their own that stand by a picture. With `isFar`, those that begin with the number of a picture, further from it. */
+export function captionOf<T extends { box: Box; paragraphs: StoryPara[] }>(picture: Box, frames: T[], isFar = false): T | null {
   let best: { frame: T; gap: number } | null = null;
   for (const frame of frames) {
-    const gap = isShort(frame) ? gapUnder(picture, frame.box) : null;
+    const text = frame.paragraphs.map(textOf).join("").trim();
+    const isOne = isFar ? isNumberedCaption(text) && text.length <= NUMBERED_CHARS : isShort(frame);
+    const gap = isOne ? gapUnder(picture, frame.box, isFar) : null;
     if (gap !== null && (!best || gap < best.gap)) best = { frame, gap };
   }
   return best?.frame ?? null;
 }
 
 /** How far under or beside a picture a caption is, null where it is too far from it to be its own. */
-export function gapUnder(picture: Box, box: Box): number | null {
+export function gapUnder(picture: Box, box: Box, isFar = false): number | null {
   const across = Math.min(picture.x1, box.x1) - Math.max(picture.x0, box.x0);
   const down = Math.min(picture.y1, box.y1) - Math.max(picture.y0, box.y0);
   const isBelow = across > 0.5 * Math.min(box.x1 - box.x0, picture.x1 - picture.x0) && box.y0 >= picture.y0 + (picture.y1 - picture.y0) / 2;
   const isBeside = down > 0.5 * Math.min(box.y1 - box.y0, picture.y1 - picture.y0);
   const gap = isBelow ? Math.max(0, -down) : Math.max(0, -across) + BESIDE;
-  return (isBelow || isBeside) && gap <= CAPTION_GAP ? gap : null;
+  return (isBelow || isBeside) && gap <= (isFar ? NUMBERED_GAP : CAPTION_GAP) ? gap : null;
 }
 
 /** Pictures no further apart than this, in points, are set as one, which a caption under one of them is of. */

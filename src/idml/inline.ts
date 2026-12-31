@@ -17,6 +17,8 @@ export interface InlineContext {
   note(id: string): string;
   /** The picture that stands in the line for a letter, nothing for any other. */
   picture?(one: Extract<Inline, { kind: "graphic" }>): string;
+  /** Whether what is wrapped has only signs, with no words in their font beside them, which then says nothing. */
+  isOnlySigns?: boolean;
   /** Whether links are left out, as in a heading, which the table of contents repeats. */
   isHeading?: boolean;
   /** Whether it is a caption, whose own style tells it from the text. */
@@ -51,7 +53,7 @@ function wrapped(html: string, marks: Marks, ctx: InlineContext): string {
   if (marks.dots) out = span("emphasis-dot", out);
   const font = shownFont(html, marks, ctx);
   // Of the fonts a title may have, only 楷體 tells something, and that of its signs alone does not.
-  if (font !== ctx.dominantFont && (!ctx.isHeading || (marks.font === "k" && hasLetters(html)))) out = span(`${font}font`, out);
+  if (font !== ctx.dominantFont && !ctx.isOnlySigns && (!ctx.isHeading || (marks.font === "k" && hasLetters(html)))) out = span(`${font}font`, out);
   return out;
 }
 
@@ -93,7 +95,9 @@ export function inlinesHtml(inlines: Inline[], ctx: InlineContext): string {
     if (target !== null) html += `<a href="${escapeHtml(target)}">`;
     link = target;
   };
-  for (const one of trimmed(upright(ctx.isHeading || ctx.isUnlinked ? inlines : withAddresses(inlines), ctx))) {
+  const shown = trimmed(upright(ctx.isHeading || ctx.isUnlinked ? inlines : withAddresses(inlines), ctx));
+  const isInFont = (one: Inline | undefined, font: Marks["font"]): boolean => one?.kind === "text" && one.marks.font === font && HAS_LETTERS.test(one.text);
+  for (const [at, one] of shown.entries()) {
     if (one.kind !== "text") {
       linkTo(null);
       if (one.kind === "break") html += "<br/>";
@@ -119,8 +123,9 @@ export function inlinesHtml(inlines: Inline[], ctx: InlineContext): string {
       html += span(AUTO, escapeHtml(text));
       continue;
     }
-    if (one.isBlank || one.isArrow) html += wrapped(span(AUTO, escapeHtml(text)), one.marks, ctx);
-    else html += text.trim() ? wrapped(ruby === null ? escapeHtml(text) : `<ruby>${escapeHtml(text)}<rt>${escapeHtml(ruby)}</rt></ruby>`, one.marks, ctx) : text;
+    const own = { ...ctx, isOnlySigns: !HAS_LETTERS.test(text) && ![shown[at - 1], shown[at + 1]].some((beside) => isInFont(beside, one.marks.font)) };
+    if (one.isBlank || one.isArrow) html += wrapped(span(AUTO, escapeHtml(text)), one.marks, own);
+    else html += text.trim() ? wrapped(ruby === null ? escapeHtml(text) : `<ruby>${escapeHtml(text)}<rt>${escapeHtml(ruby)}</rt></ruby>`, one.marks, own) : text;
   }
   linkTo(null);
   // One line goes on under words set in two ways.

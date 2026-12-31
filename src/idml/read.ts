@@ -16,14 +16,17 @@ import { diagramsIn, SAID, type Diagram } from "./diagrams.js";
 import { settlePictures } from "./picture-places.js";
 import { pagedContents, type PagedContents } from "./toc.js";
 import { addBanners, settleBanners, tintedPages, type Banners, type Tinted } from "./page-grounds.js";
-import { breakAtTabs, closeLineEnds, joinCutSentences, joinFullLines, joinPartedSentences, joinWithinBrackets, partSources, widenDashes, dashItems } from "./typeset.js";
+import { breakAtTabs, closeLineEnds, joinCutSentences, joinFullLines, joinPartedSentences, joinWithinBrackets, partSources, unjoinedItems, widenDashes, dashItems } from "./typeset.js";
 import { areaOf, around, clipped, fromPdf, holds, overlap, readLayout, shifted, turned, type Layout } from "./layout.js";
 import { isAddress } from "./addresses.js";
 import { anchoredPictures } from "./anchored.js";
 import { append, mainOf, middleOf, pagesOf } from "./lists.js";
 import { PLAIN_LOOK } from "./looks.js";
+import { addMasterParts } from "./master-parts.js";
 import { TOUCH, betweenArrows, imprintRows, inReadingOrder, joinedByLines, printedBox, type Placed } from "./order.js";
 import { originsOf } from "./origins.js";
+import { coveredIn, coveredItems } from "./covered.js";
+import { bringHalves, joinSubtitles } from "./subtitles.js";
 import { oversetFrom } from "./overset.js";
 import { markCells, typed as typedRuns, unmarked, writeCharges, writeNumbers } from "./marks.js";
 import { joinBrokenTitles } from "./broken-titles.js";
@@ -84,6 +87,8 @@ export interface BookPara extends StoryPara {
   isUnderTitle?: boolean;
   /** Whether it is a title that only print has, over the first page of a part. */
   isBanner?: true;
+  /** Whether it is the name of a part, which the file has on a master page and print in an order of its own. */
+  isOfMaster?: true;
   /** What it was put together from, when that is printed apart. */
   cells?: BookPara[];
   /** Whether it is one line of a paragraph of the file, whose others may stand elsewhere. */
@@ -111,6 +116,8 @@ export interface IdmlBook {
   jacket: JacketText[];
   /** What became of notes typed at the foot of the pages, for the check to look up in the file. */
   typedNotes: TypedNote[];
+  /** What each paragraph with several of these in it was parted into, for the check too. */
+  partedNotes?: string[][];
   /** The number each of these is typed with, by its id. */
   typedNumbers: Map<string, number>;
   /** What print calls the list each of these is in, by its id. */
@@ -127,6 +134,8 @@ export interface IdmlBook {
   repeated: RepeatedTitles[];
   /** The first lines of titles joined to the next only because the two are set alike. */
   unproven?: Set<number>;
+  /** The first lines of titles joined to one under them that is set in another look, which only that or a dash tells of. */
+  subtitled?: Set<number>;
   /** Those that someone parted from what follows, by hand. */
   parted?: Set<number>;
   /** What stands before those of them that the printed contents tells it of. */
@@ -189,6 +198,13 @@ const RUNNING_HEAD_CHARS = 40;
 /** Beside the running text, a head said only once or twice is at most this large. */
 const SMALL_PRINT = 0.85;
 
+/** Takes a paragraph out, and what is after it then begins its page. */
+function takeOut<T extends { startsPage: boolean }>(own: T[], para: T): void {
+  const at = own.indexOf(para);
+  own.splice(at, 1);
+  if (para.startsPage && own[at]) own[at].startsPage = true;
+}
+
 /** How often `readIdml` looks over the pages once it has the pictures on them: for grounds, whole pages, missing letters, blank lines, dashes, and at last tints with banners. */
 const ROUNDS = 6;
 
@@ -235,10 +251,7 @@ export async function readIdml({ idml: data, pdf: source, files = [], onPage, si
   leave("endnote-story", stories.outsideNotes, null);
   const gone = unprintedParas(stories.paragraphs, frames, print, match.offset);
   for (const { para, page } of gone) {
-    const all = stories.paragraphs.get(para.story)!;
-    const at = all.indexOf(para);
-    all.splice(at, 1);
-    if (para.startsPage && all[at]) all[at].startsPage = true;
+    takeOut(stories.paragraphs.get(para.story)!, para);
     leave("unpainted", [para], page);
   }
 
@@ -311,6 +324,15 @@ export async function readIdml({ idml: data, pdf: source, files = [], onPage, si
   const { grounds, cleared } = await findGrounds(over, drawn, { layout, print, offset: match.offset, stories, colours });
   next();
   const found = drawn.map((one, i) => cleared.get(i + 1) ?? one);
+  // What no reader of the print sees is taken out before anything is told by where text stands.
+  const pieces = [...flows, ...[...placed.values()].flat().map((one) => one.paragraphs)];
+  const covered = coveredIn(pieces.flat(), { print, layout, offset: match.offset, upright: stories.vertical }, found);
+  if (covered.gone.length) {
+    const isGone = new Set(covered.gone);
+    for (const own of pieces) for (const para of own.filter((one) => isGone.has(one))) takeOut(own, para);
+    for (const [page, all] of placed) placed.set(page, all.filter((one) => one.paragraphs.length));
+    for (const para of covered.gone) leave("covered", [para], para.page);
+  }
   const apart = [...placed.values()].flat();
   const said = [...flows.flat(), ...apart.flatMap((one) => one.paragraphs)];
   const owned = ownersOf(said, print);
@@ -344,6 +366,7 @@ export async function readIdml({ idml: data, pdf: source, files = [], onPage, si
   const hidden = new Map<number, (i: number) => boolean>();
   // Only a running head or a folio is ever left under a picture; words of the text or of a placed file are there to be read.
   const isHidden = (page: number, i: number): boolean => {
+    if (covered.isGone(page, i)) return true;
     const own = hidden.get(page) ?? ((): ((i: number) => boolean) => {
       const isUnder = hiddenIn(print[page]!, imagesOn(print[page]!.number), foundOn(page));
       const origins = print[page]!.letters.split("").some((_, at) => isUnder(at)) ? originsOf({ paragraphs: said, notes: stories.notes, leftOut, layout, print, match }, page, owned.get(page)) : null;
@@ -395,6 +418,8 @@ export async function readIdml({ idml: data, pdf: source, files = [], onPage, si
   const tinted = await tintedPages(over, found, { layout, print, offset: match.offset, paragraphs });
   const banners = await addBanners(over, paragraphs, tinted, { print, layout, offset: match.offset, body: bodyLook(infosOf(paragraphs)).size, owned });
   next();
+  addMasterParts(paragraphs, leftOut, { print, layout, offset: match.offset, body: bodyLook(infosOf(paragraphs)).size });
+  if (!isVertical) bringHalves(paragraphs, print, bodyLook(infosOf(paragraphs)).size);
   await begin("read-titles");
   const infos = infosOf(paragraphs);
   const body = bodyLook(infos).size;
@@ -411,8 +436,8 @@ export async function readIdml({ idml: data, pdf: source, files = [], onPage, si
     if (within) (within.files ??= []).push(one);
     return !within;
   });
-  /** What signs a piece, or is on a picture. */
-  const noTitles = new Set(paragraphs.flatMap((para, at) => (para.isByline || para.isUnderTitle || signed.has(para) ? [at] : [])).concat(diagrams.flatMap(({ words, caption }) => [...words, ...caption])));
+  /** What signs a piece, is on a picture, or stands over the title of its page. */
+  const noTitles = new Set(paragraphs.flatMap((para, at) => (para.isByline || para.isUnderTitle || signed.has(para) ? [at] : [])).concat([...paged.over], diagrams.flatMap(({ words, caption }) => [...words, ...caption])));
   const { contents, joined, gaps, loose, listed: onList, moved } = suggestTitles(infos, pagesNow(), paged, noTitles, paragraphs.map(({ charStyle, isCaption }) => (isCaption ? undefined : charStyle)), paragraphs.map(({ page }) => folioOf(layout.pages[page]!)));
   const framed = isVertical ? [] : printedBoxes({ layout, print, offset: match.offset, size: body }, (page) => foundOn(page)?.rules ?? []);
   // A small title within a box is of that, not of the book.
@@ -420,6 +445,7 @@ export async function readIdml({ idml: data, pdf: source, files = [], onPage, si
   const plain = dropPlainTitles(infos, paragraphs, onList, joined, loose);
   settleLooseTitles(infos, paragraphs, loose, boxed, onList);
   const unproven = joinBrokenTitles({ infos, paragraphs, print, joined, gaps, isVertical }, onList, loose);
+  const subtitled = joinSubtitles({ infos, paragraphs, print, joined, gaps, isVertical, contents }, onList, loose, body ?? 10, (at) => boxed.has(at) || noTitles.has(at) || !!paragraphs[at]!.isCaption);
   settleBanners(infos, paragraphs, { joined, gaps, listed: onList, tinted, body });
   const mayDivide = settleDividers(infos, paragraphs, { contents, joined, no: new Set([...noTitles, ...paged.authors]), body });
   const contentsLevel = onList.size ? (Math.max(...[...onList].map((at) => infos[at]!.headingLevel)) as Level) : null;
@@ -478,8 +504,8 @@ export async function readIdml({ idml: data, pdf: source, files = [], onPage, si
     return at < 0 || !title ? null : textOf(paragraphs[title.index]!).trim().replace(/[ \t\n]+/g, " ");
   };
   signal?.throwIfAborted();
-  const report = [...filePairItems(files), ...differ, ...fileEndItems(paragraphs, infos.map(({ headingLevel }) => headingLevel), files, numberOf), ...oversetItems(overset, numberOf), ...parted, ...missingLetters.report, ...blankLines.report, ...dashItems(unsureDashes, stories.notes, titleOver), ...headItems(unsureHeads, numberOf), ...paraItem(moved.map((at) => paragraphs[at]!), [], numberOf, { level: "yellow", code: "contents-order", message: `印刷目次有 ${moved.length} 項的次序和正文不同，EPUB 照正文的次序，請核對` }), ...paraItem(unsureSections.map((at) => paragraphs[at]!), [], numberOf, { level: "yellow", code: "sections-unsure", message: `有 ${unsureSections.length} 行只有數字，像節號，但次序中斷或只有一個，請核對。樣式是標題的仍作標題，其餘作普通一行` }), ...paraItem([...signedTitles].map((at) => paragraphs[at]!), [], numberOf, { level: "yellow", code: "titles-signed", message: `有 ${signedTitles.size} 行在一頁之首，下一行是署名，已當作章內的標題，但不列入目錄，請核對` }), ...paraItem(repeated.flatMap(({ own }) => own.slice(0, EXAMPLES)).map((at) => paragraphs[at]!), [], numberOf, { level: "yellow", code: "titles-inferred", message: `有 ${repeated.length} 組共 ${repeated.reduce((sum, { own }) => sum + own.length, 0)} 行重複用同一種樣式，像小標題，已當作章內的標題，請核對；不是標題的，可以整組改為正文` }), ...typed.report, ...fontItems, ...colourItems, ...numbered, ...words.report, ...adornItems(adorning.map((at) => paragraphs[at]!), numberOf), ...lines, ...linkItems(paragraphs, stories.notes, contents, (para, letters) => numberOfPara(para, (page) => print[nearestPage(print, letters, page + match.offset)]?.number ?? null)), ...privateItems(paragraphs.filter((_, index) => !contents.has(index)), [...stories.notes.values()].flat(), stories.unknownSigns, numberOf), ...contentsItems([...paged.unsure].flatMap((at) => (contents.has(at) ? [] : [paragraphs[at]!.page])), numberOf), ...missedItems(paged.missed.filter(({ targets }) => !targets.some(isTitled)), numberOf), ...sideItems(unsure.filter((page) => paragraphs.some((para, index) => para.page === page && !contents.has(index))), numberOf), ...marginItems(book, contents, numberOf), ...readItems(stories.unread, paragraphs, stories.notes, contents, numberOf), ...unseenItems(paragraphs, [...stories.notes.values()].flat(), gone, print, match.offset, numberOf), ...unsureSignItems(unsureSigns, paragraphs, [...stories.notes.values()].flat(), numberOf), ...compareWithPrint({ ...book, noteTitles: typed.titles }, imprintLines).filter(({ code }) => !differ.length || code !== "pages-unsure")];
-  return { data: idml, files, keptPages: pagesOf([...keptPages]), jacket: jacketTexts(jacket, layout, print.map(({ letters }) => letters)), ...book, typedNotes: typed.typedNotes, typedNumbers: typed.numbers, noteTitles: typed.titles, infos, contents, contentsLevel, listed: onList, named, joined, gaps, titleGroups: titleGroups(infos, paragraphs, joined, sections, signedTitles, repeated), sections, signedTitles, repeated, unproven, possible, parts: partsOf(infos, joined, sections), pictures, skipped, ...only, report };
+  const report = [...filePairItems(files), ...differ, ...fileEndItems(paragraphs, infos.map(({ headingLevel }) => headingLevel), files, numberOf), ...oversetItems(overset, numberOf), ...coveredItems(covered, numberOf), ...parted.report, ...unjoinedItems(paragraphs, infos, parted.unseen), ...missingLetters.report, ...blankLines.report, ...dashItems(unsureDashes, stories.notes, titleOver), ...headItems(unsureHeads, numberOf), ...paraItem(moved.map((at) => paragraphs[at]!), [], numberOf, { level: "yellow", code: "contents-order", message: `印刷目次有 ${moved.length} 項的次序和正文不同，EPUB 照正文的次序，請核對` }), ...paraItem(unsureSections.map((at) => paragraphs[at]!), [], numberOf, { level: "yellow", code: "sections-unsure", message: `有 ${unsureSections.length} 行只有數字，像節號，但次序中斷或只有一個，請核對。樣式是標題的仍作標題，其餘作普通一行` }), ...paraItem([...signedTitles].map((at) => paragraphs[at]!), [], numberOf, { level: "yellow", code: "titles-signed", message: `有 ${signedTitles.size} 行在一頁之首，下一行是署名，已當作章內的標題，但不列入目錄，請核對` }), ...paraItem(repeated.flatMap(({ own }) => own.slice(0, EXAMPLES)).map((at) => paragraphs[at]!), [], numberOf, { level: "yellow", code: "titles-inferred", message: `有 ${repeated.length} 組共 ${repeated.reduce((sum, { own }) => sum + own.length, 0)} 行重複用同一種樣式，像小標題，已當作章內的標題，請核對；不是標題的，可以整組改為正文` }), ...typed.report, ...fontItems, ...colourItems, ...numbered, ...words.report, ...adornItems(adorning.map((at) => paragraphs[at]!), numberOf), ...lines, ...linkItems(paragraphs, stories.notes, contents, (para, letters) => numberOfPara(para, (page) => print[nearestPage(print, letters, page + match.offset)]?.number ?? null)), ...privateItems(paragraphs.filter((_, index) => !contents.has(index)), [...stories.notes.values()].flat(), stories.unknownSigns, numberOf), ...contentsItems([...paged.unsure].flatMap((at) => (contents.has(at) ? [] : [paragraphs[at]!.page])), numberOf), ...missedItems(paged.missed.filter(({ targets }) => !targets.some(isTitled)), numberOf), ...sideItems(unsure.filter((page) => paragraphs.some((para, index) => para.page === page && !contents.has(index))), numberOf), ...marginItems(book, contents, numberOf), ...readItems(stories.unread, paragraphs, stories.notes, contents, numberOf), ...unseenItems(paragraphs, [...stories.notes.values()].flat(), gone, print, match.offset, numberOf), ...unsureSignItems(unsureSigns, paragraphs, [...stories.notes.values()].flat(), numberOf), ...compareWithPrint({ ...book, noteTitles: typed.titles }, imprintLines).filter(({ code }) => !differ.length || code !== "pages-unsure")];
+  return { data: idml, files, keptPages: pagesOf([...keptPages]), jacket: jacketTexts(jacket, layout, print.map(({ letters }) => letters)), ...book, typedNotes: typed.typedNotes, partedNotes: typed.parted, typedNumbers: typed.numbers, noteTitles: typed.titles, infos, contents, contentsLevel, listed: onList, named, joined, gaps, titleGroups: titleGroups(infos, paragraphs, joined, sections, signedTitles, repeated), sections, signedTitles, repeated, unproven, subtitled, possible, parts: partsOf(infos, joined, sections), pictures, skipped, ...only, report };
 }
 
 /** So many titles of a group are told of, as examples. */
@@ -532,6 +558,9 @@ const RULES_LEAST = 3;
 
 /** What parts a title from what is said under it. */
 const PARTED = /[：:\u3000\n]|[—–―─]+/g;
+
+/** What a head has between a title and the one under it. */
+const HEAD_PARTS = /[｜|│／/：:\u3000]|[—–―─]+/;
 
 /** A head may have the number of an appendix or a chapter before its title, which that has not. */
 const NUMBERED_HEAD = /^(?:(?:附[錄録录]|第)\s*[\d〇零一二三四五六七八九十百]*\s*[章回講讲課课]?\s*[：:]|[\d〇零一二三四五六七八九十百]+\s*[、.．])\s*(\S.*)$/;
@@ -607,7 +636,14 @@ function runningHeads(stories: { id: string; paragraphs: StoryPara[]; own: TextF
     // Within the type area, what is said again is a heading of the text, as of a list each chapter ends with.
     const named = lettersOf(NUMBERED_HEAD.exec(paragraphs.map(textOf).join("").trim())?.[1] ?? "");
     const largest = Math.max(said.get(text) ?? 0, said.get(named) ?? 0);
+    const lines = paragraphs.map((para) => textOf(para).trim()).filter(Boolean);
+    const parts = lines.length === 1 ? lines[0]!.split(HEAD_PARTS).map(lettersOf).filter(Boolean) : [];
     const isOfTitle = largest > size && largest > body * LARGER;
+    // A title and the one under it, both of which stand larger elsewhere, are a head even on one page, where a list of contents has many lines.
+    if (parts.length === 2 && size <= body && !isInside(page, box) && parts.every((one) => one.length > 1 && (titles.get(one) ?? 0) > size)) {
+      heads.add(id);
+      continue;
+    }
     if (heads.has(id)) continue;
     const words = wordsOf(text, page, size);
     if (!isOfTitle && isInside(page, box)) {
@@ -1013,10 +1049,14 @@ function bindCaptions(own: BookPara[], apart: Placed[], body: number): void {
   const lettersIn = (paras: BookPara[]): number => paras.reduce((sum, para) => sum + lettersOf(textOf(para)).length, 0);
   const isLarger = ({ paragraphs }: Placed): boolean => body > 0 && lettersIn(paragraphs.filter(({ size }) => (size ?? 0) > OVER_TEXT * body)) * 2 > lettersIn(paragraphs);
   const taken = new Set<Placed>();
-  for (const { box, paragraphs } of apart.filter(isPictureFrame)) {
+  const bare = new Set(apart.filter(isPictureFrame));
+  // What is near to a picture is its caption before what is further from another.
+  for (const isFar of [false, true]) for (const picture of [...bare]) {
+    const { box, paragraphs } = picture;
     // What is mostly set larger than the text is a title beside a picture.
-    const caption = captionOf(box, apart.filter((one) => !isPictureFrame(one) && !taken.has(one) && !isLarger(one) && !one.paragraphs.some((para) => para.isOfText)));
+    const caption = captionOf(box, apart.filter((one) => !isPictureFrame(one) && !taken.has(one) && !isLarger(one) && !one.paragraphs.some((para) => para.isOfText)), isFar);
     if (!caption) continue;
+    bare.delete(picture);
     taken.add(caption);
     own.splice(own.indexOf(caption.paragraphs[0]!), caption.paragraphs.length);
     const isShared = caption.paragraphs.filter((para) => SPOT.test(textOf(para))).length > 1;
