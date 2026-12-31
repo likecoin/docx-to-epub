@@ -6,6 +6,7 @@ import { pageToJudge } from "../../src/idml/index.js";
 import type { JudgedPage } from "../../src/idml/plates.js";
 import { readIdml, type IdmlBook } from "../../src/idml/read.js";
 import { nodeImageProcessor } from "../../src/image/node.js";
+import type { Box } from "../../src/idml/types.js";
 import type { PictureJudgement } from "../../src/rules/index.js";
 import type { PdfSource } from "../../src/tables/pdf.js";
 import { fakePdf, makeIdml, para, type ItemSpec } from "../helpers/make-idml.js";
@@ -42,12 +43,18 @@ async function make({ isOpener = true, shade = () => 120, hasPart = false }: { i
   return { book: await readIdml({ idml, pdf }), pdf };
 }
 
-const say = ({ candidates }: PageCandidates, isKept: boolean): unknown => {
+const say = ({ candidates }: PageCandidates, kept: boolean | string): unknown => {
   const ids = candidates.filter(({ kind }) => kind !== "text").map(({ id }) => id);
-  return { pictures: isKept ? ids.map((id) => ({ parts: [id], kind: "plate", caption: [], words: [] })) : [], decoration: isKept ? [] : ids, unsure: [] };
+  return { pictures: kept ? ids.map((id) => ({ parts: [id], kind: kept === true ? "plate" : kept, caption: [], words: [] })) : [], decoration: kept ? [] : ids, unsure: [] };
 };
 
-async function build({ book, pdf }: { book: IdmlBook; pdf: PdfSource }, kept: Record<number, boolean>, onProgress?: Parameters<typeof buildIdmlWith>[0]["onProgress"]): Promise<IdmlBuildResult> {
+/** A page with one picture on it, and what a model says of that. */
+const pageWith = (number: number, kept: boolean | string): JudgedPage => {
+  const own = { number, trim: { x0: 0, y0: 0, x1: 400, y1: 600 }, candidates: [{ id: "P1", kind: "picture", box: { x0: 50, y0: 100, x1: 350, y1: 300 }, share: 0.25, repeats: 0, text: "", paragraphs: [], isTaken: false }] } as PageCandidates;
+  return { page: own, reply: say(own, kept) };
+};
+
+async function build({ book, pdf }: { book: IdmlBook; pdf: PdfSource }, kept: Record<number, boolean | string>, onProgress?: Parameters<typeof buildIdmlWith>[0]["onProgress"]): Promise<IdmlBuildResult> {
   const judged: JudgedPage[] = [];
   for (const [number, isKept] of Object.entries(kept)) {
     const page = await pageCandidates(book, pdf, Number(number));
@@ -86,6 +93,48 @@ describe("a picture shown on several pages", () => {
     }
   });
 
+  it("is on no page where most of what keeps it calls it a logo, though the pages open chapters", async () => {
+    for (const kept of [{ 1: "logo", 3: "logo", 5: false, 7: "logo" }, { 1: false, 3: "logo", 5: false, 7: "logo" }]) {
+      const built = await build(await make(), kept);
+      expect(built.counts).toMatchObject({ pictures: 0 });
+      expect(find(built, "pictures-alike")).toMatchObject({ level: "yellow", pages: [1, 3, 5, 7] });
+    }
+  });
+
+  it("stays, called a logo, where all keep it, as they may a code to scan, or one alone was asked", async () => {
+    expect((await build(await make(), { 1: "logo", 3: "logo", 5: "logo", 7: "logo" })).counts).toMatchObject({ pictures: 4 });
+    expect((await build(await make(), { 1: "logo" })).counts).toMatchObject({ pictures: 4 });
+  });
+
+  it("is a logo by most replies that keep it, on more pages than have that of the publisher", async () => {
+    const { pdf } = await make();
+    const isKept = async (kinds: (string | false)[]) => (await agreed(pdf, kinds.map((kind, i) => pageWith([1, 3, 5, 7][i]!, kind)), [], () => true)).differing.map((one) => one.isKept);
+    expect(await isKept(["logo", "logo", "logo", false])).toEqual([false]);
+    expect(await isKept([false, "logo", false, false])).toEqual([true]);
+    expect(await isKept(["logo", "plate", false, false])).toEqual([true]);
+    expect(await isKept(["logo", "logo", false])).toEqual([true]);
+  });
+
+  it("takes what is drawn beside a logo with it", async () => {
+    const { pdf } = await make();
+    // The other part, at `box`, of what page 1 keeps as `kind`, beside the logo that three more keep and one does not.
+    const left = async (box: Box, kind: string, isRepeated = false) => {
+      const pages = [1, 3, 5, 7, 9].map((number) => {
+        const { page } = pageWith(number, false);
+        const all = number === 1 || isRepeated ? { ...page, candidates: [{ ...page.candidates[0]!, id: "P2", box }, ...page.candidates] } : page;
+        return { page: all, reply: number === 9 && !isRepeated ? say(all, false) : { pictures: [{ parts: number === 9 ? ["P2"] : all.candidates.map(({ id }) => id), kind: number === 1 ? kind : "logo", caption: [], words: [] }], decoration: number === 9 ? ["P1"] : [], unsure: [] } };
+      });
+      return ((await agreed(pdf, pages, [], () => true)).judged[0]!.reply as { pictures: { parts: string[] }[] }).pictures.flatMap(({ parts }) => parts);
+    };
+    const small = { x0: 50, y0: 310, x1: 90, y1: 330 };
+    expect(await left(small, "logo")).toEqual([]);
+    // Not a larger picture, nor what is no logo.
+    expect(await left({ x0: 0, y0: 310, x1: 400, y1: 600 }, "logo")).toEqual(["P2"]);
+    expect(await left(small, "plate")).toEqual(["P2"]);
+    // One on other pages too goes by what is said of it there.
+    expect(await left({ x0: 50, y0: 350, x1: 350, y1: 550 }, "logo", true)).toEqual(["P2"]);
+  });
+
   it("goes by most replies elsewhere, and stays when they are even", async () => {
     const made = await make({ isOpener: false });
     expect((await build(made, { 1: true, 3: false, 5: false, 7: false })).counts).toMatchObject({ pictures: 0 });
@@ -104,11 +153,7 @@ describe("a picture shown on several pages", () => {
 
   it("goes by the replies of pages that were asked about alone", async () => {
     const { pdf } = await make();
-    const page = (number: number, isKept: boolean): JudgedPage => {
-      const own = { number, trim: { x0: 0, y0: 0, x1: 400, y1: 600 }, candidates: [{ id: "P1", kind: "picture", box: { x0: 50, y0: 100, x1: 350, y1: 300 }, share: 0.25, repeats: 0, text: "", paragraphs: [], isTaken: false }] } as PageCandidates;
-      return { page: own, reply: say(own, isKept) };
-    };
-    const { differing } = await agreed(pdf, [page(1, true), page(3, false), page(5, false)], [page(7, true)], () => false);
+    const { differing } = await agreed(pdf, [pageWith(1, true), pageWith(3, false), pageWith(5, false)], [pageWith(7, true)], () => false);
     expect(differing.map(({ isKept }) => isKept)).toEqual([false]);
   });
 

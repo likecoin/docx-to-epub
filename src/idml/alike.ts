@@ -205,6 +205,10 @@ export async function likeJudged(book: IdmlBook, pdf: PdfSource, judged: JudgedP
   return out;
 }
 
+/** A logo on so many pages is part of their design, as a running head is. That of the publisher is on fewer: the first pages and the last. */
+const DESIGN = 4;
+/** A picture is a logo where at least this share of the replies that keep it call it one. */
+const CALLED = 0.75;
 /** Who keeps this much of a picture keeps it, as only part of a page may be drawn on. */
 const PART = 0.3;
 
@@ -235,6 +239,7 @@ function settled({ page, one }: Shown, { pictures, decoration, unsure }: Picture
 /**
  * Makes the replies for one picture on several pages the same, as each is judged by itself.
  * Where all its pages open a chapter, it is kept if any reply keeps it; elsewhere as most do, and when as many do not.
+ * But a logo on many pages is kept on none of them once any reply does not keep it. Where all keep it, it stays, as it may be a code to scan.
  * Those of `like` go by the reply of another page, so they have no say of their own.
  */
 export async function agreed(pdf: PdfSource, asked: JudgedPage[], like: JudgedPage[], isOpening: (page: PageCandidates) => boolean): Promise<{ judged: JudgedPage[]; groups: Shown[][]; differing: { shown: Shown[]; isKept: boolean }[] }> {
@@ -248,7 +253,9 @@ export async function agreed(pdf: PdfSource, asked: JudgedPage[], like: JudgedPa
     if (said.every(Boolean) || !said.some(Boolean)) continue;
     const votes = said.filter((_, i) => own.has(shown[i]!.page));
     const kept = votes.filter(Boolean).length;
-    const isKept = kept > 0 && (shown.every(({ page }) => isOpening(page)) || kept >= votes.filter((one) => one === false).length);
+    const against = votes.filter((one) => one === false).length;
+    const isDesign = shown.length >= DESIGN && kept > 1 && against > 0 && votes.filter((one) => one && one.kind === "logo").length >= CALLED * kept;
+    const isKept = kept > 0 && !isDesign && (shown.every(({ page }) => isOpening(page)) || kept >= against);
     const at = said.findIndex(Boolean);
     const sample = said[at] as PictureJudgement["pictures"][number];
     const kind = { kind: sample.kind, areWordsOwn: areWordsOwn(shown[at]!.page, sample) };
@@ -258,6 +265,13 @@ export async function agreed(pdf: PdfSource, asked: JudgedPage[], like: JudgedPa
       if (isKept ? own && own.parts.includes(one.one.id) : !own) return;
       const ids = one.page.candidates.filter((other) => other.kind !== "text").map(({ id }) => id);
       replies.set(one.page, settled(one, replies.get(one.page) ?? { pictures: [], decoration: [], unsure: ids }, isKept ? kind : null));
+      if (!isDesign || !own || own.kind !== "logo") return;
+      // What is drawn beside it is of the logo too, but for a larger picture, or one that is on other pages by itself.
+      const isApart = (id: string): boolean => groups.some((group) => group !== shown && group.some((other) => other.page === one.page && other.one.id === id));
+      const beside = one.page.candidates.filter(({ id, box }) => own.parts.includes(id) && areaOf(box) <= areaOf(one.one.box) && !isApart(id)).map(({ id }) => id);
+      const left = replies.get(one.page)!;
+      const pictures = left.pictures.map((other) => ({ ...other, parts: other.parts.filter((id) => !beside.includes(id)) })).filter(({ parts }) => parts.length);
+      replies.set(one.page, { ...left, pictures, decoration: [...new Set([...left.decoration, ...beside])] });
     });
     differing.push({ shown, isKept });
   }

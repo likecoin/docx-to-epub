@@ -90,6 +90,19 @@ describe("a title and the line under it in another look", () => {
       expect(read.paragraphs.slice(0, 3).map((one) => textOf(one).trim())).toEqual(["山谷的", "清晨與木橋", "牧人的小路"]);
     });
 
+    it("are one where the first is a year, which over the text in another size is no title", async () => {
+      const book = async (left: string) => titles(await halves([{ left, right: "清晨的木橋", under: "牧人的小路" }, { left: "湖邊的", right: "林小溪", under: "船夫的舊事" }].map((one, i) => ({ ...one, more: [[String(i + 3), 31, 120, 37]] }))));
+      expect((await book("2003年")).map((title) => title.replace(/\s/g, ""))).toContain("2003年清晨的木橋");
+      const { read } = await make([[["2003年", 40, 60], ["木橋", 200, 60, 18], body(0)], [["漁網", 40, 60, 18], body(1)]]);
+      expect(titles(read)).toEqual(["木橋", "漁網"]);
+      // Where text is right under the second, each heads a column; further down, it is of the page.
+      const under = async (text: string, y: number) => titles(await halves([{ left: "2003年", right: "清晨的木橋", under: "牧人的小路", more: [[text, 180, y]] }, { left: "湖邊的", right: "林小溪", under: "船夫的舊事" }]));
+      const long = `${LINES.join("")}${LINES.join("")}`;
+      expect(await under(long, 85)).toContain("清晨的木橋");
+      expect(await under("農家的一天", 85)).toContain("清晨的木橋");
+      expect(await under(long, 130)).toContain("2003年　清晨的木橋");
+    });
+
     it("are one beside the large number of the chapter, and stay where they are where each heads a column, where a third is as large, or on another line", async () => {
       const page = { left: "山谷的", right: "清晨與木橋", under: "牧人的小路" };
       const read = await halves([page, { left: "湖邊的", right: "林小溪", under: "船夫的舊事" }].map((one, i) => ({ ...one, more: [[String(i + 1), 31, 120, 37]] })));

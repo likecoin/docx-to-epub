@@ -21,6 +21,8 @@ const SOURCE = /[《〈]|^(?:獻給|献给|謹獻|谨献|獻予|給|致|紀念|f
 /** Beside a title, on its line, a line begins no further up or down than this, in their size. */
 const LEVEL = 0.6;
 
+/** A year, which is no title by itself but may be the first half of one. */
+const YEAR = /^(?:[\d０-９]{4}|[〇零○一二三四五六七八九]{4})\s*年$/;
 /** Two halves of a title on one line are of one size but for this, in points, and begin no further up or down than this, in their size. */
 const SAME = 0.5;
 const ON_LINE = 0.1;
@@ -74,9 +76,29 @@ export function joinSubtitles(book: Book, listed: ReadonlySet<number>, loose: Ti
   const textAt = (at: number): string => infos[at]!.text.trim();
   /** Whether a line may be of the title before it. */
   const mayFollow = (at: number): boolean => !joined.has(at) && !before.has(at) && !listed.has(at) && !infos[at]!.inTable && !isOther(at) && textAt(at).length <= TITLE_CHARS && !isNumber(textAt(at)) && !isNumberedTitle(textAt(at)) && !isMatter(infos[at]!) && !DATE.test(textAt(at));
+  /** Whether a title is on the line of the one before it, to its right. */
+  const isLevelWith = (last: number, second: number, within = LEVEL * Math.max(sizeAt(last), sizeAt(second))): boolean => {
+    const [a, b] = [paragraphs[last]!.place, paragraphs[second]!.place];
+    if (!infos[second]!.headingLevel || isVertical || !a || !b || a.page !== b.page) return false;
+    const { x, y } = print[a.page]!;
+    const end = a.at + lettersOf(textOf(paragraphs[last]!)).length - 1;
+    return Math.abs(y[a.at]! - y[b.at]!) <= within && y[end] === y[a.at] && x[b.at]! > x[end]!;
+  };
+  /** Whether a line is a year that is the first half of the title beside it, and not the head of a column. */
+  const isYearBeside = (last: number, second: number): boolean => {
+    if (!YEAR.test(textAt(last)) || infos[last]!.inTable || isOther(last) || Math.abs(sizeAt(last) - sizeAt(second)) > SAME || !isLevelWith(last, second, ON_LINE * sizeAt(second))) return false;
+    const b = paragraphs[second]!.place!;
+    const { x, y } = print[b.page]!;
+    return !infos.some(({ index, text, headingLevel }) => {
+      const place = paragraphs[index]!.place;
+      if (headingLevel || !text.trim() || place?.page !== b.page) return false;
+      const under = y[place.at]! - y[b.at]!;
+      return x[place.at]! >= x[b.at]! - SAME && under > 0 && under <= NEAR * sizeAt(second);
+    });
+  };
   const pairs = texts.flatMap((second, i) => {
     const last = texts[i - 1];
-    if (last === undefined || !infos[last]!.headingLevel || paragraphs[last]!.page !== paragraphs[second]!.page || !mayFollow(second)) return [];
+    if (last === undefined || (!infos[last]!.headingLevel && !isYearBeside(last, second)) || paragraphs[last]!.page !== paragraphs[second]!.page || !mayFollow(second)) return [];
     // All that is joined to a title is one with it.
     let first = last;
     while (before.has(first)) first = before.get(first)!;
@@ -89,13 +111,6 @@ export function joinSubtitles(book: Book, listed: ReadonlySet<number>, loose: Ti
     const chain = chainFrom(joined, first);
     const [own, more] = [chain.slice(0, chain.indexOf(last) + 1).map((at) => lettersOf(textAt(at))).join(""), lettersOf(textAt(second))];
     return own.length > 1 && more.length > 1 && !NAMES.test(textAt(second)) && list.some((parts) => parts.some((_, n) => n > 0 && parts.slice(0, n).join("") === own && parts.slice(n).join("") === more));
-  };
-  const isLevel = ({ last, second }: (typeof pairs)[number]): boolean => {
-    const [a, b] = [paragraphs[last]!.place, paragraphs[second]!.place];
-    if (!infos[second]!.headingLevel || isVertical || !a || !b || a.page !== b.page) return false;
-    const { x, y } = print[a.page]!;
-    const end = a.at + lettersOf(textOf(paragraphs[last]!)).length - 1;
-    return Math.abs(y[a.at]! - y[b.at]!) <= LEVEL * Math.max(sizeAt(last), sizeAt(second)) && y[end] === y[a.at] && x[b.at]! > x[end]!;
   };
   const isDashed = ({ last, second, next }: (typeof pairs)[number]): boolean => {
     const said = textAt(second).replace(DASHED, "");
@@ -116,11 +131,12 @@ export function joinSubtitles(book: Book, listed: ReadonlySet<number>, loose: Ti
   };
 
   const unproven = new Set<number>();
-  const found = pairs.map((one) => ({ ...one, isSure: isListed(one) || isLevel(one), isLikely: isDashed(one) || isOfLook(one) }));
+  const found = pairs.map((one) => ({ ...one, isSure: isListed(one) || isLevelWith(one.last, one.second), isLikely: isDashed(one) || isOfLook(one) }));
   for (const { first, last, second, isSure, isLikely } of found) {
     if (!isSure && !isLikely) continue;
     joinTitles(book, first, second);
     if (DASHED.test(textAt(second)) || /[/／]$/.test(textAt(last))) book.gaps.set(second, "");
+    infos[first]!.headingLevel ||= infos[second]!.headingLevel;
     infos[second]!.headingLevel = infos[first]!.headingLevel;
     loose.delete(second);
     if (!isSure) unproven.add(last);
