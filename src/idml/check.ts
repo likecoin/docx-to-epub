@@ -170,7 +170,7 @@ async function readNotes(epub: Uint8Array): Promise<NoteUse[]> {
   for (const [path, file] of Object.entries(zip.files)) {
     if (!/\/chapter_\d+\.xhtml$/.test(path)) continue;
     const html = await file.async("string");
-    for (const [, n, body] of html.matchAll(/<div class="footnote"[^>]* id="note_(\d+)">(.*?)<\/div>/gs)) bodies.set(n!, plain(body!.replace(/<a href="#back_note_[^>]*>\d+<\/a>/, "")));
+    for (const [, n, body] of html.matchAll(/<div class="footnote"[^>]* id="note_(\d+)">(.*?)<\/div>/gs)) bodies.set(n!, plain(body!.replace(/<a href="#back_note_[^>]*>[^<]*<\/a>/, "")));
     for (const found of html.matchAll(/<sup><small><a epub:type="noteref"[^>]*href="[^"]*#note_(\d+)"/g)) {
       const start = Math.max(...["<p", "<h1", "<h2", "<h3"].map((tag) => html.lastIndexOf(tag, found.index)));
       refs.push({ n: found[1]!, before: plain(html.slice(start, found.index)) });

@@ -20,7 +20,7 @@ const alts = (html: string): string[] => [...html.matchAll(/alt="([^"]*)"/g)].ma
 describe("an advertisement after the last chapter", () => {
   it("goes in whole where its text is over a picture, with its title put together", async () => {
     const { html, report, files } = await withLast([...PIECES, NOTE], [[0, 0, 400, 600]]);
-    expect(alts(html)).toEqual(["第二章　木橋　圖 1"]);
+    expect(alts(html)).toEqual([expect.stringMatching(/^河邊.*　同一作者的前作《河邊的燈》，現已出版。$/)]);
     expect(html.replace(/<[^>]*>/g, "")).not.toContain("前作");
     expect(files.get("nav.xhtml")).not.toContain("河邊");
     expect(report.find(({ code }) => code === "advert-pages")).toMatchObject({ level: "green", pages: [3] });
@@ -51,6 +51,22 @@ describe("an advertisement after the last chapter", () => {
       expect(html).toContain("同一作者的其他作品");
       expect(report.map(({ code }) => code)).not.toContain("advert-pages");
     }
+  });
+
+  it("leaves no empty page before it where it is beside an imprint at the front", async () => {
+    const IMPRINT = ["作者：甲乙", "出版：山谷出版社", "版次：二〇二六年初版", "ISBN 978-988-00000-0-2", "版權所有　翻印必究"];
+    const { files, report } = await make([
+      { story: IMPRINT.map((line) => para(line)).join(""), print: IMPRINT.map((line, i): [number, number, string] => [40, 80 + 20 * i, line]) }, { story: "", print: [] },
+      chapter("第一章　山谷", LINES[0]), chapter("第二章　木橋", LINES[1]),
+    ], {
+      structure: [8, 10].map((index) => ({ index, role: "h1" as const })),
+      stories: Object.fromEntries([...PIECES, NOTE].map(([said, size], i) => [`ad${i}`, para(said, { size })])),
+      items: [...PIECES, NOTE].map(([, , box], i) => ({ page: 1, story: `ad${i}`, box })),
+      images: { 2: [{ box: [0, 0, 400, 600], size: [800, 1200] }] },
+    });
+    expect(report.find(({ code }) => code === "advert-pages")).toMatchObject({ pages: [2] });
+    const pages = [...files].filter(([name]) => /chapter_\d+\.xhtml$/.test(name)).map(([name, html]) => [name, html.slice(html.indexOf("<body"))] as const);
+    expect(pages.filter(([, html]) => !html.includes("<img") && !html.replace(/<[^>]*>/g, "").trim()).map(([name]) => name)).toEqual([]);
   });
 
   it("is no page where the last chapter goes on over a picture", async () => {

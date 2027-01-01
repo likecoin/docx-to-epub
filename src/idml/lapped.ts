@@ -17,6 +17,8 @@ export function photographIn(box: Box, images: Box[]): Box {
 const EDGE = 0.3;
 /** One that takes less than this of its frame is but a part of what is there. */
 const IN_FRAME = 0.3;
+/** Other photographs together show so much of themselves in the frame, and the shadow of one beside it less. */
+const ANOTHER = 0.1;
 /** What lies under so much of it may be its shadow. */
 const SHADOW = 0.8;
 
@@ -25,6 +27,9 @@ export function unframed(frame: Box, images: Box[], drawn: Box[]): Box {
   const own = images.filter((one) => areaOf(one) > 0 && overlap(one, grown(frame, 1)) >= 0.99 * areaOf(one));
   if (!own.length) return frame;
   const edge = clipped(own.reduce(around), frame);
+  // Others that the edge of the frame cuts through may be seen in it beside this one, unlike a ground that runs on past all its sides.
+  const besides = images.filter((one) => !own.includes(one) && overlap(one, edge) < SHADOW * areaOf(edge) && overlap(one, frame) < 0.99 * areaOf(frame));
+  if (besides.reduce((sum, one) => sum + overlap(one, frame) - overlap(one, edge), 0) >= ANOTHER * areaOf(frame)) return frame;
   // One that fills its frame has nothing around it to be rid of.
   if (areaOf(edge) >= 0.999 * areaOf(frame)) return frame;
   // A shadow is as the photograph, but to one side of it, where a line around it takes in all of it.

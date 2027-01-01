@@ -91,6 +91,9 @@ export function boxedAmong(paragraphs: BookPara[], infos: ParaInfo[], boxesIn: (
   return lengthOf([...inBoxes]) * 2 > lengthOf(around) ? new Set() : new Set(paragraphs.flatMap((para, at) => (inBoxes.has(para) ? [at] : [])));
 }
 
+/** So many titles right under one of the front matter are its sections. */
+const SECTIONS = 3;
+
 /**
  * Settles the titles that are only told by how they are set, `loose` having each with the highest level it may have:
  * those that are none go, and the others have a level by group, under those that are sure. A fifth level is none.
@@ -152,6 +155,14 @@ export function settleLooseTitles(infos: ParaInfo[], paragraphs: BookPara[], loo
   for (const own of groups) {
     const level = levelOf(own);
     for (const at of own) infos[at]!.headingLevel = level > DEEPEST ? 0 : (level as Level);
+  }
+  // Under a title above the level of the chapters, as an introduction beside the parts, they are right below that too.
+  const under = new Map<number, number[]>();
+  for (const at of loose.keys()) if (infos[at]!.headingLevel && chapterOf.get(at)! >= 0) append(under, chapterOf.get(at)!, at);
+  for (const [title, own] of under) {
+    const more = Math.min(...own.map((at) => infos[at]!.headingLevel)) - infos[title]!.headingLevel - 1;
+    // One line or two there, as whoever signs a preface, are no sections of it.
+    if (more > 0 && own.filter((at) => infos[at]!.headingLevel === infos[title]!.headingLevel + 1 + more).length >= SECTIONS) for (const at of own) infos[at]!.headingLevel = (infos[at]!.headingLevel - more) as Level;
   }
 }
 

@@ -108,6 +108,25 @@ describe("a printed list of contents with its page numbers apart", () => {
     expect((await make([list, ...BOOK.slice(1)])).read.report.find(({ code }) => code === "contents-unsure")).toMatchObject({ pages: [1] });
   });
 
+  it("has a chapter by its number, whose name the book has in a few other letters", async () => {
+    const list: Frame[] = [["目錄", 40, 30], ["一　山谷的木橋|二　湖邊的船夫收起漁網|三　春天的麥田", 40, 60], ["2|3|4", 200, 60]];
+    const names = [["一", "山谷的木橋"], ["二", "湖邊的船夫收起魚網"], ["三", "春天的麥田"]];
+    const { read } = await make([list, ...names.map(([number, name], i): Frame[] => [[number!, 40, 60, 12], [name!, 40, 90, 16], [LINES[i]!, 40, 140]])]);
+    expect(titles(read)).toEqual(names.map(([number, name]) => `1 ${number}　${name}`));
+    expect(read.report.map(({ code }) => code)).not.toContain("contents-unsure");
+  });
+
+  it("has a preface listed with whoever wrote it after a stroke", async () => {
+    const { read } = await make([[["目錄|推薦序／林溪 2|漁網 3|麥田 4", 40, 60]], [["推薦序", 40, 60, 14], [LINES[0]!, 40, 100]], [["漁網", 40, 60, 14], [LINES[2]!, 40, 100]], [["麥田", 40, 60, 14], [LINES[4]!, 40, 100]]]);
+    expect(titles(read)).toEqual(["1 推薦序", "1 漁網", "1 麥田"]);
+  });
+
+  it("has the pieces under the name of a part that each begins with, where the book has that on a page before", async () => {
+    const seasons = [["春之部", "木橋"], ["夏之部", "漁網"], ["秋之部", "麥田"]];
+    const { read } = await make([[[`目錄|${seasons.map(([part, name], i) => `${part} ${name} ${i * 2 + 3}`).join("|")}`, 40, 60]], ...seasons.flatMap(([part, name], i): Frame[][] => [[[part!, 100, 200, 20]], [[name!, 40, 60, 14], [LINES[i]!, 40, 100]]])]);
+    expect(titles(read)).toEqual(seasons.flatMap(([part, name]) => [`1 ${part}`, `2 ${name}`]));
+  });
+
   it("tells the author's name from a title in one paragraph with it", async () => {
     const { read } = await make([[["目錄|新序 2|漁網 3|麥田 4", 40, 60]], [["新序　牧人", 40, 60], [LINES[0]!, 40, 100]], [["漁網", 40, 60], [LINES[2]!, 40, 100]], [["麥田", 40, 60], [LINES[4]!, 40, 100], ["作者　牧人", 40, 500]]]);
     expect(titles(read)).toEqual(["1 新序", "1 漁網", "1 麥田"]);
@@ -579,6 +598,17 @@ describe("a title whose number print writes in another way than the list", () =>
   it("is its number alone where the name is another", async () => {
     const { read } = await book(["一、木橋", "二、漁網", "三、麥田"], ["木橋", "漁網", "燈塔"]);
     expect(titles(read)).not.toContain("1 3\u3000燈塔");
+  });
+});
+
+describe("a title that the list and its page both have on two lines", () => {
+  it("keeps them apart", async () => {
+    const names = [["山谷來信", "給木橋的人"], ["石塔舊事", "給船夫的人"], ["麥田歌謠", "給農夫的人"]];
+    const { read } = await make([
+      [["目錄", 40, 30, 14], ...names.flatMap((own, i): Frame[] => [[own.join("|"), 40, 80 + 60 * i], [String(i + 2), 300, 80 + 60 * i]])],
+      ...names.map((own, i): Frame[] => [[own.join("|"), 40, 60, 20], [LINES[i]!, 40, 200]]),
+    ]);
+    expect(titles(read).map((one) => one.replace(/\s+/g, " "))).toEqual(names.map((own) => `1 ${own.join(" ")}`));
   });
 });
 

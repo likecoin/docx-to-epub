@@ -88,17 +88,18 @@ describe("letters on a line of their own that print has empty boxes for", () => 
 describe("a running head in a frame of its own on each page", () => {
   const PAGES = [0, 1, 2, 3, 4, 5, 6, 7];
   /** What the book says, with a frame like that on some of its pages. */
-  const read = async (head: (page: number) => string, box: ItemSpec["box"], { on = PAGES, title, size = 10 }: { on?: number[]; title?: string; size?: number } = {}): Promise<{ texts: string[]; codes: string[]; detail?: string }> => {
+  const read = async (head: (page: number) => string, given: ItemSpec["box"] | ((page: number) => ItemSpec["box"]), { on = PAGES, title, size = 10 }: { on?: number[]; title?: string; size?: number | ((page: number) => number) } = {}): Promise<{ texts: string[]; codes: string[]; detail?: string }> => {
     const lines = PAGES.map((page) => LINES[page % 4]! + page);
+    const boxOf = (page: number): ItemSpec["box"] => (typeof given === "function" ? given(page) : given);
     const spec: BookSpec = {
       pages: PAGES.length,
-      stories: { body: (title ? para(title, { size: 20 }) : "") + lines.map((line) => para(line)).join(""), ...Object.fromEntries(on.map((page) => [`h${page}`, para(head(page), { size })])) },
+      stories: { body: (title ? para(title, { size: 20 }) : "") + lines.map((line) => para(line)).join(""), ...Object.fromEntries(on.map((page) => [`h${page}`, para(head(page), { size: typeof size === "function" ? size(page) : size })])) },
       items: [
         ...PAGES.map((page) => ({ page, id: `f${page}`, previous: page ? `f${page - 1}` : "n", next: page < 7 ? `f${page + 1}` : "n", story: "body", box: FRAME })),
-        ...on.map((page) => ({ page, story: `h${page}`, box })),
+        ...on.map((page) => ({ page, story: `h${page}`, box: boxOf(page) })),
       ],
     };
-    const pdf = fakePdf(PAGES.map((page) => [...(on.includes(page) ? [[box[0], box[1] + 10, head(page)] as [number, number, string]] : []), ...(title && !page ? [[40, 100, title] as [number, number, string]] : []), [40, 120, lines[page]!]]));
+    const pdf = fakePdf(PAGES.map((page) => [...(on.includes(page) ? [[boxOf(page)[0], boxOf(page)[1] + 10, head(page)] as [number, number, string]] : []), ...(title && !page ? [[40, 100, title] as [number, number, string]] : []), [40, 120, lines[page]!]]));
     const book = await readIdml({ idml: await makeIdml(spec), pdf });
     return { texts: book.paragraphs.map(textOf), codes: book.report.map(({ code }) => code), detail: book.report.find(({ code }) => code === "heads-kept")?.detail };
   };
@@ -133,5 +134,41 @@ describe("a running head in a frame of its own on each page", () => {
     expect(texts.filter((text) => text === "今日默想")).toHaveLength(on.length);
     expect(codes).toContain("heads-kept");
     expect(detail).toBe(`「今日默想」：PDF 第 ${on.map((page) => page + 1).join("、")} 頁`);
+  });
+
+  const OVER: ItemSpec["box"] = [40, 20, 380, 35];
+  const LONG = "山谷裏的木橋與漁網以及在鐘塔下面等候天亮的牧人和孩子們的故事選集增訂版上冊目前為止最完整的一本";
+  it.each([["on two pages", "山谷故事", [2, 4]], ["with many letters", LONG, PAGES], ["with many letters, on two pages", LONG, [1, 3]]] as [string, string, number[]][])("stays in the text and is told of where it is %s", async (_, head, on) => {
+    const { texts, codes, detail } = await read(() => head, OVER, { on, size: 7 });
+    expect(texts.filter((text) => text === head)).toHaveLength(on.length);
+    expect(codes).toContain("heads-kept");
+    expect(detail).toContain(`PDF 第 ${on.map((page) => page + 1).join("、")} 頁`);
+  });
+
+  it("is none of the text on three pages, and not told of on one", async () => {
+    expect((await read(() => "山谷故事", OVER, { on: [1, 3, 5], size: 7 })).texts).not.toContain("山谷故事");
+    const { texts, codes } = await read(() => "山谷故事", OVER, { on: [3], size: 7 });
+    expect(texts).toContain("山谷故事");
+    expect(codes).not.toContain("heads-kept");
+  });
+
+  it.each<[string, number | ((page: number) => number), number[]]>([
+    ["larger than the text on every page", 12, PAGES],
+    ["larger than the text on every second page", 12, [1, 3, 5, 7]],
+    ["larger on the first of them alone", (page) => (page ? 7 : 12), PAGES],
+  ])("is none of the text where it is %s", async (_, size, on) => {
+    const { texts, codes } = await read(() => "山谷故事", OVER, { on, size });
+    expect(texts).not.toContain("山谷故事");
+    expect(codes).not.toContain("heads-kept");
+    // It may be the name of what each of those pages has.
+    expect(codes.includes("heads-large")).toBe(typeof size === "number");
+  });
+
+  it("stays and is told of on three pages where it is larger than the text, as the heading of an exercise, or in no one place, as a name on a map", async () => {
+    const places = (page: number): ItemSpec["box"] => [40 + 30 * page, 12 + 6 * page, 140 + 30 * page, 27 + 6 * page];
+    for (const { texts, codes } of [await read(() => "想一想", OVER, { on: [1, 3, 5], size: 14 }), await read(() => "牧羊村", places, { on: [1, 3, 5], size: 7 })]) {
+      expect(texts.filter((text) => text.length === 3)).toHaveLength(3);
+      expect(codes).toContain("heads-kept");
+    }
   });
 });

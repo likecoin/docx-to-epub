@@ -2,7 +2,7 @@ import type { PdfSource } from "../tables/pdf.js";
 import { picturesOn } from "./capture.js";
 import { inTurns } from "./files.js";
 import { areaOf, around, boxOn, clipped, fromPdf, joinedBy, likeness, overlap, shifted } from "./layout.js";
-import { SLIGHT, shownImages } from "./pictures.js";
+import { IMAGE, SLIGHT, shownImages } from "./pictures.js";
 import { lettersOf, reachIn } from "./print.js";
 import type { BookPara, IdmlBook } from "./read.js";
 import { textOf } from "./stories.js";
@@ -80,7 +80,7 @@ export function lookPages(paragraphs: Pick<BookPara, "drawn" | "page">[]): Map<s
   return out;
 }
 
-/** The pages with a picture the build leaves out, which takes judgement, those with small ones alone last, as a caller may send only so many. Tables are left as they are, as lines of text. */
+/** The pages with a picture the build leaves out, which takes judgement, those with an image first and those with small ones alone last, as a caller may send only so many. Tables are left as they are, as lines of text. */
 export function pagesToJudge({ files, stray: all, layout, skipped, paragraphs, pictures, print, match }: Pick<IdmlBook, "files" | "stray" | "layout" | "skipped" | "paragraphs" | "pictures" | "print" | "match">): number[] {
   // A picture has no place in the book where the InDesign file has not its page.
   const placed = new Set(print.flatMap(({ number }, at) => (layout.pages[at - match.offset] ? [number] : [])));
@@ -98,7 +98,8 @@ export function pagesToJudge({ files, stray: all, layout, skipped, paragraphs, p
   // A plain shape may be of a drawing, but seldom is.
   const drawn = [...lookPages(paragraphs)].flatMap(([, own]) => (own.size < OFTEN ? [...own] : [])).flatMap((page) => print[page + match.offset]?.number || []);
   const inOrder = (own: number[]): number[] => inTurns(own.sort((a, b) => a - b), files);
-  return [...inOrder([...pages]), ...inOrder([...new Set([...stray.map(({ number }) => number), ...drawn])].filter((number) => !pages.has(number)))];
+  const drawings = new Set(stray.filter(({ kind, number }) => kind !== IMAGE && kind !== SLIGHT && !skipped.some((one) => one.number === number)).map(({ number }) => number));
+  return [...inOrder([...pages].filter((number) => !drawings.has(number))), ...inOrder([...drawings]), ...inOrder([...new Set([...stray.map(({ number }) => number), ...drawn])].filter((number) => !pages.has(number)))];
 }
 
 /** The left, top, right and bottom of what shows of a picture, in shares of all of it. */

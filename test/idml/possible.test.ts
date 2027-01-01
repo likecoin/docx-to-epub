@@ -41,6 +41,26 @@ describe("lines that may be titles", () => {
     expect(listed([["第一章", { bold: true }], [TEXT], ["提燈", { bold: true }]])).toEqual([["提燈"]]);
     expect(listed([["後記", { size: 14 }, 2], [TEXT], ["第二章", { size: 16 }, 1], [TEXT], ["後記", { bold: true }]])).toEqual([["後記"]]);
   });
+  it("are as large as the text, in a style that titles have too, over text in another", () => {
+    const dressed = (text: string): Line => [text, { styleName: "小題" }];
+    const known = ["一、渡口", "二、石塔", "三、漁網"].flatMap((text): Line[] => [[text, { styleName: "小題", size: 12 }, 2], [TEXT]]);
+    const names = ["i. 提燈的人", "ii. 船夫收網", "iii. 他們為何過橋？"];
+    const under = (texts: string[]): Line[] => texts.flatMap((text) => [dressed(text), [TEXT] as Line]);
+    expect(listed([...known, ...under(names)])).toEqual([names]);
+    // Nor two of them, sentences, or where fewer titles are set so.
+    expect(listed([...known, ...under(names.slice(1))])).toEqual([]);
+    expect(listed([...known, ...under(["他過了橋。", "她提着燈。", "船夫收網。"])])).toEqual([]);
+    expect(listed([...known.slice(2), ...under(names)])).toEqual([]);
+  });
+  it("are long ones in larger letters, by their words or by the style that titles have too", () => {
+    const english = "The Lantern by the River and the Long Winter That Came After It";
+    const chinese = "溪水流過山谷燈籠在橋上亮了一整晚而天亮之前從來沒有任何人經過這一條又長又靜的小路直到船夫收起最後一張漁網才回家";
+    const larger: Partial<BookPara> = { size: 16 };
+    expect(listed([[TEXT], [english, larger], [TEXT], [chinese, larger], [TEXT]])).toEqual([[english]]);
+    expect(listed([["第二章", { ...larger, styleName: "章名" }, 1], [TEXT], [chinese, { ...larger, styleName: "章名" }], [TEXT]])).toEqual([[chinese]]);
+    // As large as the text, or ending as a sentence does, it is of the text.
+    for (const line of [[english, { bold: true }], [`${english}.`, larger], [english.repeat(2), larger]] as Line[]) expect(listed([[TEXT], line, [TEXT]])).toEqual([]);
+  });
   it("are none in a box, or before the first title", () => {
     expect(listed([["過橋", { bold: true }]], () => true)).toEqual([]);
   });

@@ -41,8 +41,8 @@ function readAt(para: BookPara, i: number, print: PrintedPage[], offset: number)
   return found.size === 1 ? [...found][0]! : null;
 }
 
-/** The marks of the notes in the order of the book, each by the number it was typed with or that print has. `isTitle` tells the places in the order under which they may begin again. */
-export function noteMarks(order: number[][], paragraphs: BookPara[], typed: ReadonlyMap<string, number>, print: PrintedPage[], offset: number, isTitle: (at: number) => boolean): NoteMark[] {
+/** The marks of the notes in the order of the book, each by the number it was typed with or that print has, but for those of a sign. `isTitle` tells the places in the order under which they may begin again. */
+export function noteMarks(order: number[][], paragraphs: BookPara[], typed: ReadonlyMap<string, number | string>, print: PrintedPage[], offset: number, isTitle: (at: number) => boolean): NoteMark[] {
   const seen = new Set<string>();
   const marks: NoteMark[] = [];
   order.forEach((group, at) => {
@@ -50,7 +50,8 @@ export function noteMarks(order: number[][], paragraphs: BookPara[], typed: Read
       const add = (own: BookPara): void => own.inlines.forEach((one, i) => {
         if (one.kind !== "note" || seen.has(one.id)) return;
         seen.add(one.id);
-        marks.push({ id: one.id, at, para, n: typed.get(one.id) ?? readAt(own, i, print, offset) });
+        const known = typed.get(one.id);
+        if (typeof known !== "string") marks.push({ id: one.id, at, para, n: known ?? readAt(own, i, print, offset) });
       });
       add(para);
       for (const cell of para.cells ?? []) add({ ...para, ...cell, place: para.place });

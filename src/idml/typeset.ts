@@ -234,7 +234,7 @@ const ITEM = /^\s*(?:[•▪˙·●■◆※*]|[(（]?\d+[.)）、．]|[^，。]
 const isHung = ({ tab, look }: Pick<StoryPara, "tab" | "look">): boolean => tab === 0 && (look?.first ?? 0) < 0;
 
 /** The numbers in print of some pages. */
-const numbersOf = (pages: number[], numberOf: (page: number) => number | null): number[] => pagesOf(pages.flatMap((page) => numberOf(page) ?? []));
+export const numbersOf = (pages: number[], numberOf: (page: number) => number | null): number[] => pagesOf(pages.flatMap((page) => numberOf(page) ?? []));
 
 /**
  * Joins a sentence of the running text that a new paragraph parts where its line is full, on one page or from the foot of one to the head of the next.
@@ -350,15 +350,28 @@ export function unjoinedItems(paragraphs: BookPara[], infos: ParaInfo[], unseen:
 const LINE_STEP = 2.5;
 /** What a sentence has, and a title or a list of names has not. */
 const STOPPED = /[，。！？；]/;
-const LINE_END = /(?<=\p{Script=Han}) {2,}(?=\p{Script=Han})/gu;
+const LINE_END = /(?<=\p{Script=Han}) +(?=\p{Script=Han})/gu;
 
-/** Takes out the spaces typed between two words of Chinese only to send the second to the next line. */
-export function closeLineEnds(paragraphs: BookPara[], print: PrintedPage[]): void {
+/** A line this many letters long is none of a poem, nor of a title set on two lines. */
+const LONG_LINE = 20;
+
+/**
+ * Takes out the spaces typed between two words of Chinese only to send the second to the next line.
+ * With `tabs` it does so for the one tab of a paragraph instead, where the line before is long and has little room left.
+ */
+export function closeLineEnds(paragraphs: BookPara[], print: PrintedPage[], tabs?: Pick<Print, "layout" | "match" | "upright">): void {
+  const isFull = (para: BookPara, { page, at }: Place): boolean => {
+    const frame = tabs && frameAt({ print, ...tabs }, para, { page, at });
+    if (!frame) return false;
+    const [from, to, end] = tabs.upright.has(para.story) ? [frame.box.y0, frame.box.y1, print[page]!.y[at]!] : [frame.box.x0, frame.box.x1, print[page]!.x[at]!];
+    return to - end <= 2 * FULL * para.size! && end - from >= LONG_LINE * para.size!;
+  };
   for (const para of paragraphs) {
     const { place, size, tab, columnsAt } = para;
-    if (!place || !size || tab !== undefined || columnsAt || !isPlain(para)) continue;
+    if (!place || !size || (tab === undefined) === !!tabs || (columnsAt?.length ?? 0) > (tabs ? 1 : 0) || !isPlain(para)) continue;
     const text = textOf(para);
-    const gaps = text.match(LINE_END)?.length ?? 0;
+    const isGap = (at: number, { length }: string): boolean => (tab === undefined ? length > 1 : at <= tab && tab < at + length);
+    const gaps = [...text.matchAll(LINE_END)].filter(({ 0: spaces, index }) => isGap(index, spaces)).length;
     if (!gaps || !STOPPED.test(text)) continue;
     const reach = reachIn(print, place, para);
     let [before, closed] = ["", 0];
@@ -367,8 +380,9 @@ export function closeLineEnds(paragraphs: BookPara[], print: PrintedPage[]): voi
       before += textOf({ inlines: [one] });
       if (!isRun(one)) return one;
       return { ...one, text: one.text.replace(LINE_END, (spaces, at: number) => {
+        if (!isGap(from.length + at, spaces)) return spaces;
         const end = endOf(print, place, reach, lettersOf(from + one.text.slice(0, at)));
-        if (!end) return spaces;
+        if (!end || (tabs && !isFull(para, end))) return spaces;
         const { letters, x, y } = print[end.page]!;
         const isFound = letters[end.at + 1] === one.text[at + spaces.length];
         // Those in the next line are near, and those of another label may be anywhere.
@@ -377,7 +391,7 @@ export function closeLineEnds(paragraphs: BookPara[], print: PrintedPage[]): voi
       }) };
     });
     // Those that part the items of a list are mostly within its lines.
-    if (closed * 2 > gaps) para.inlines = inlines;
+    if (closed * 2 > gaps) Object.assign(para, { inlines, tab: undefined, columnsAt: undefined });
   }
 }
 

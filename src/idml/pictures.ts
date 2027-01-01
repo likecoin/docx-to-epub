@@ -243,6 +243,8 @@ const RIM = 2;
 const isOfFew = (letters: number): boolean => letters > 0 && letters <= 80;
 /** The kind of what is too small for its size alone to tell of it. */
 export const SLIGHT = "細小圖形";
+/** A picture that is an image, which is less often but an ornament than what is drawn. */
+export const IMAGE = "圖片";
 
 export interface StrayPicture {
   /** The page of the PDF, counted from 1. */
@@ -310,7 +312,7 @@ export async function strayPictures({ layout, print, offset, paragraphs, found, 
       const isBeside = !printed.letters.length && layout.pages.some(({ spread }, other) => other !== at - offset && spread === layout.pages[at - offset]?.spread && isOfFew(print[other + offset]?.letters.length ?? 0));
       for (const box of stray) {
         if (areaOf(box) < SMALL * whole) append(small, nameIn(small, sizeOf(box)), { number, box: shifted(box, printed.left, printed.top) });
-        else if (!isBeside) pages.set(number, "圖片");
+        else if (!isBeside) pages.set(number, IMAGE);
         else append(large, nameIn(large, placeOf(box)), { number, box: shifted(box, printed.left, printed.top) });
       }
       const hasLetters = (box: Box): boolean => printed.x.some((x, i) => x >= box.x0 - 2 && x <= box.x1 + 2 && printed.y[i]! >= box.y0 - 2 && printed.y[i]! <= box.y1 + 2);
@@ -369,8 +371,8 @@ export async function strayPictures({ layout, print, offset, paragraphs, found, 
     }
   }
   const { lettering, slight, ornaments } = await sortLeftovers(leftovers, split, [
-    { byName: small, once: ({ number }): void => void pages.set(number, "圖片") },
-    { byName: large, once: ({ number }): void => void pages.set(number, "圖片") },
+    { byName: small, once: ({ number }): void => void pages.set(number, IMAGE) },
+    { byName: large, once: ({ number }): void => void pages.set(number, IMAGE) },
     { byName: figures, once: tellAs("圖形或標誌") },
     { byName: alone, once: tellAs("圖形或標誌") },
   ]);
@@ -385,13 +387,17 @@ export async function strayPictures({ layout, print, offset, paragraphs, found, 
   };
 }
 
-/** The pictures only the PDF has, for someone to look at on its page. */
-export function strayItems(stray: StrayPicture[]): ReportItem[] {
-  if (!stray.length) return [];
-  return [{
-    level: "yellow", code: "pdf-only-picture", message: `PDF 有 ${stray.length} 頁的圖沒有放入 EPUB，請按頁碼核對；如需要，請自行補圖`,
-    detail: stray.map(({ number, kind, isSign }) => `PDF 第 ${number} 頁：${isSign ? "標誌" : kind}`).join("\n"), pages: stray.map(({ number }) => number),
-  }];
+/** The pictures only the PDF has, for someone to look at on its page, those of the pages `unasked` by themselves, as there may be more than a model is asked about. */
+export function strayItems(stray: StrayPicture[], unasked: ReadonlySet<number>): ReportItem[] {
+  const told = (code: string, all: StrayPicture[], message: string): ReportItem[] => (!all.length ? [] : [{
+    level: "yellow", code, message, detail: all.map(({ number, kind, isSign }) => `PDF 第 ${number} 頁：${isSign ? "標誌" : kind}`).join("\n"), pages: all.map(({ number }) => number),
+  }]);
+  const asked = stray.filter(({ number }) => !unasked.has(number));
+  const others = stray.filter(({ number }) => unasked.has(number));
+  return [
+    ...told("pdf-only-picture", asked, `PDF 有 ${asked.length} 頁的圖沒有放入 EPUB，請按頁碼核對；如需要，請自行補圖`),
+    ...told("pictures-unasked", others, `有 ${others.length} 頁未經 AI 判斷，圖沒有放入 EPUB，請按頁碼核對；如需要，請自行補圖`),
+  ];
 }
 
 const CAPTION_CHARS = 200;

@@ -15,10 +15,18 @@ export interface PossibleTitles {
 }
 
 const MOST = 20;
+/** One in larger letters may be this long where it has no more words than that, or titles have its style too. */
+const LONG = 90;
 /** So many lines in a font of their own may be titles, where nearly all that is set so are such lines. */
 const [ALIKE, SHARE] = [3, 0.8];
+/** Lines in the style of so many titles may be lesser ones, be they a sentence, up to this long. */
+const [DRESSED, LINE] = [3, 40];
+/** Two sizes this near are one. */
+const SAME = 0.05;
 /** So much larger than the text a line may be a title. */
 const LARGER = 1.08;
+/** Where most of such lines end so, they are sentences of the text. */
+const SENTENCE = /[。，…」』”]$/;
 const ENDS = /[。，、；：！？,;:!?.…⋯」』”’]$/;
 /** A dash before whoever is quoted, or the dot of a list. */
 const STARTS = /^(?:[—–―─]|[•·●○▪■◆])/;
@@ -43,6 +51,13 @@ function titlesAgain(infos: ParaInfo[]): Set<number> {
   return again;
 }
 
+/** How long a line is to whoever reads it: by words where it is in Latin letters, by letters where it is not. */
+const reachOf = (text: string): number => [...text.replace(/[\p{Script=Latin}\d][\p{Script=Latin}\d'’.-]*/gu, "a").replace(/[^\p{L}\p{N}]/gu, "")].length;
+
+/** What is no title however it is set. */
+const isNoTitle = (para: BookPara, text: string): boolean =>
+  isQuotation(text) || !!para.isCaption || !!para.isByline || !!para.isUnderTitle || para.table !== null || para.look.mark !== null || text.includes("\n") || STARTS.test(text) || DATE.test(text) || !/\p{L}/u.test(text);
+
 /** The lines of a book that may be titles nothing took for one, never to be made such unasked. `isOut` tells what is of no chapter or in a box, and `plain` has those only the name of their style calls titles. */
 export function possibleTitles(infos: ParaInfo[], paragraphs: BookPara[], isOut: (at: number) => boolean, plain: ReadonlySet<number> = new Set()): PossibleTitles[] {
   const { size: body } = bodyLook(infos);
@@ -61,6 +76,8 @@ export function possibleTitles(infos: ParaInfo[], paragraphs: BookPara[], isOut:
   /** The paragraphs in another font than the text, by how they are set, and the short lines among them that stand alone. */
   const faces = new Map<string, number[]>();
   const alone = new Set<number>();
+  const styled = new Map<string, number>();
+  for (const at of texts) if (infos[at]!.headingLevel) styled.set(paragraphs[at]!.styleName, (styled.get(paragraphs[at]!.styleName) ?? 0) + 1);
   for (const [i, at] of texts.entries()) {
     const para = paragraphs[at]!;
     const text = textOf(para).trim();
@@ -69,8 +86,9 @@ export function possibleTitles(infos: ParaInfo[], paragraphs: BookPara[], isOut:
     if (infos[at]!.headingLevel) continue;
     // What was a title by its style is offered whatever it looks like, not to be lost unseen.
     const isPlain = plain.has(at);
-    if (!isPlain && (isQuotation(text) || para.isCaption || para.isByline || para.isUnderTitle || para.table !== null || para.look.mark !== null || para.align === "align-right")) continue;
-    if (!isPlain && ([...text].length > MOST || text.includes("\n") || ENDS.test(text) || STARTS.test(text) || DATE.test(text) || !/\p{L}/u.test(text))) continue;
+    const isLong = [...text].length > MOST;
+    const mayBeLong = (para.size ?? 0) >= LARGER * body && [...text].length <= LONG && (reachOf(text) <= MOST || styled.has(para.styleName));
+    if (!isPlain && (isNoTitle(para, text) || para.align === "align-right" || (isLong && !mayBeLong) || ENDS.test(text))) continue;
     const besides = [texts[i - 1], texts[i + 1]].filter((one) => one !== undefined);
     const isTitleLike = isPlain || (para.bold && besides.every((one) => !paragraphs[one]!.bold)) || (para.size ?? 0) >= LARGER * body || CALLED.test(text);
     // Two together are of a letter or a poem.
@@ -83,5 +101,17 @@ export function possibleTitles(infos: ParaInfo[], paragraphs: BookPara[], isOut:
     const own = all.filter((at) => alone.has(at));
     if (own.length >= ALIKE && own.length >= all.length * SHARE) looks.set(face, own);
   }
+  // Lines as large as the text, in a style that titles have too, each over text in another, are the lesser titles there.
+  const offered = new Set([...looks.values()].flat());
+  const dressed = new Map<string, number[]>();
+  for (const [i, at] of texts.entries()) {
+    const para = paragraphs[at]!;
+    const text = textOf(para).trim();
+    if (infos[at]!.headingLevel || offered.has(at) || (styled.get(para.styleName) ?? 0) < DRESSED || para.size === null || Math.abs(para.size - body) >= SAME) continue;
+    if (again.has(at) || isOut(at) || [...text].length > LINE || isNoTitle(para, text)) continue;
+    const next = texts[i + 1];
+    if (next !== undefined && !infos[next]!.headingLevel && paragraphs[next]!.styleName !== para.styleName) append(dressed, para.styleName, at);
+  }
+  for (const [style, own] of dressed) if (own.length >= ALIKE && own.filter((at) => SENTENCE.test(textOf(paragraphs[at]!).trim())).length < own.length / 2) looks.set(`${style}|dressed`, own);
   return [...looks.values()].map((own) => ({ id: own[0]!, own })).sort((a, b) => a.id - b.id);
 }

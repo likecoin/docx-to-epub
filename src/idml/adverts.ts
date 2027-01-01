@@ -4,8 +4,8 @@ import { cutter, pictureFile, picturesOn } from "./capture.js";
 import { imprintPagesOf } from "./imprint.js";
 import { areaOf, clipped, holds, likeness, onTrimmed, overlap, shifted } from "./layout.js";
 import { pagesOf } from "./lists.js";
-import { CUT, wordsOn, type TitlePages } from "./openers.js";
-import { lettersOf, nearestPage, ownersOf } from "./print.js";
+import { headMarks, insideTrim, ownedIn, wordsOn, type TitlePages } from "./openers.js";
+import { lettersOf, nearestPage } from "./print.js";
 import type { BookPara, IdmlBook } from "./read.js";
 import { notesOf, textOf } from "./stories.js";
 import type { Box } from "./types.js";
@@ -72,12 +72,11 @@ export async function cutAdverts(book: IdmlBook, pdf: PdfSource, processor: Imag
   const { paragraphs, layout, print, match } = book;
   const out: TitlePages = { plates: [], alone: [], report: [] };
   const cut = cutter(book, pdf, processor);
-  let owners: ReturnType<typeof ownersOf> | undefined;
+  const ownedOn = ownedIn(book);
   /** Whether a page has text of one before it, and so is a page of that text. */
   const isGoneOnTo = (page: number): boolean => {
     const at = page + match.offset;
-    owners ??= ownersOf(paragraphs, print);
-    return [...(owners.get(at)?.values() ?? [])].some((index) => paragraphs[index]!.page !== page)
+    return [...(ownedOn(at)?.values() ?? [])].some((index) => paragraphs[index]!.page !== page)
       || paragraphs.some((para) => para.page === page - 1 && !para.isPlaced && !para.isPicture && textOf(para).trim() !== "" && nearestPage(print, lettersOf(textOf(para)), at - 1) === at);
   };
   for (const [page, all] of pagesApart(book, titles, taken)) {
@@ -100,10 +99,10 @@ export async function cutAdverts(book: IdmlBook, pdf: PdfSource, processor: Imag
       covers.some((box, i) => covers.some((other, at) => at > i && !overlap(box, other))),
     ];
     if (signs.filter(Boolean).length < SIGNS) continue;
-    const box = { x0: CUT, y0: CUT, x1: width - CUT, y1: height - CUT };
-    const { data } = await cut(number, shifted(box, left, top), undefined, "page");
+    const box = insideTrim(layout.pages[page]!);
+    const { data } = await cut(number, shifted(box, left, top), undefined, "page", headMarks(book, page, ownedOn));
     if (!data) continue;
-    out.plates.push({ image: pictureFile(count + out.plates.length + 1, data), page, box, isFull: true, isImageOnly: false, caption: [], words: all });
+    out.plates.push({ image: pictureFile(count + out.plates.length + 1, data), page, box, isApart: true, said: all.map((index) => textOf(paragraphs[index]!).replace(/\s+/g, " ").trim()).join("\u3000"), isFull: true, isImageOnly: false, caption: [], words: all });
     if (print.filter((one) => one.number === number).length === 1) out.alone.push(number);
   }
   if (out.plates.length) {

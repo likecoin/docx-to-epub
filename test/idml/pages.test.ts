@@ -466,6 +466,27 @@ describe("a running head with a number typed by hand", () => {
   });
 });
 
+describe("a running head on the two pages of a short piece", () => {
+  const LEVEL: [number, number, number, number] = [40, 20, 200, 32];
+  const lines = [...LINES, "春風吹過麥田，農夫在田埂上歇息。"].slice(-5);
+  const made = (heads: string[], last = LEVEL) => make({
+    pages: 5,
+    stories: { body: lines.map((line, i) => (i === 3 ? para("石造的橋頭：山谷仍在", { size: 16 }) : "") + para(line)).join(""), ...Object.fromEntries(heads.map((head, i) => [`h${i}`, para(head, { size: 7 })])) },
+    items: heads.flatMap((_, page) => [{ page, id: `f${page}`, previous: page ? `f${page - 1}` : "n", next: page < 4 ? `f${page + 1}` : "n", story: "body", box: [40, 60, 360, 540] as typeof LEVEL }, { page, story: `h${page}`, box: page === 4 ? last : LEVEL }]),
+  }, fakePdf(heads.map((head, i) => [[40, (i === 4 ? last : LEVEL)[1] + 10, head], ...(i === 3 ? [[40, 70, "石造的橋頭：山谷仍在"] as [number, number, string]] : []), [40, 110, lines[i]!]])));
+  const others = ["山谷故事", "山谷故事", "山谷故事"];
+
+  it("is one where it is in the frame of the others, though no title is the same", async () => {
+    expect((await made([...others, "橋頭", "橋頭"])).texts).not.toContain("橋頭");
+  });
+
+  it("is none where the two stand apart, or differ", async () => {
+    expect((await made([...others, "橋頭", "橋頭"], [40, 560, 200, 572])).texts).toContain("橋頭");
+    expect((await made([...others, "橋頭", "湖邊"])).texts).toEqual(expect.arrayContaining(["橋頭", "湖邊"]));
+    expect((await made([...others, "目錄", "目錄"])).item("left-out-running-head")?.detail).not.toContain("目錄");
+  });
+});
+
 describe("a running head said but once", () => {
   const LEVEL: [number, number, number, number] = [40, 20, 200, 32];
   const title = para("後記：山谷仍在", { size: 16 });

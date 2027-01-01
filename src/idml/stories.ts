@@ -443,7 +443,7 @@ class StoryReader {
         const chars = line.replace(/[\s.．·…⋯]/g, "").length;
         const size = sizeOf(whole);
         const shift = Number(whole.get("BaselineShift") ?? 0);
-        if (size !== null && ((shift > 0 && /^\s*\d+\s*$/.test(line)) || (shift === 0 && SMALL_NUMBER.test(line)))) draft.lifted.push({ inline, size: (size * (Number(whole.get("VerticalScale")) || 100)) / 100, isOnLine: shift === 0 });
+        if (size !== null && ((shift > 0 && /^\s*[\d０-９]+\s*$/.test(line)) || (shift === 0 && SMALL_NUMBER.test(line)))) draft.lifted.push({ inline, size: (size * (Number(whole.get("VerticalScale")) || 100)) / 100, isOnLine: shift === 0 });
         if (size !== null && shift && !marks.position && OFF_LINE.test(line)) draft.shifted.push({ inline, size, shift });
         draft.chars += chars;
         if (chars) draft.fills.add(whole.get("FillColor") ?? "");
@@ -584,7 +584,7 @@ const SILENT = new Set(["Properties", "HyperlinkTextDestination", "Note", "Parag
 const LIFTED = 0.7;
 
 /** What may be a power, an index or the number of a source: numbers with their brackets and signs, or a letter or three. */
-const OFF_LINE = /^(?=.*\S)(?:[\s\d()（）[\]［］,，、.+\-\u2010-\u2013\u2212]+|\s*[A-Za-z]{1,3}[+\-\u2212]?\s*)$/;
+const OFF_LINE = /^(?=.*\S)(?:[\s\d０-９()（）[\]［］,，、.+\-\u2010-\u2013\u2212]+|\s*[A-Za-z]{1,3}[+\-\u2212]?\s*)$/;
 /** Letters this much smaller than those around, and this far off their line to the size of those, are above or below it. */
 const SMALLER = 0.9;
 const OFF = 0.15;

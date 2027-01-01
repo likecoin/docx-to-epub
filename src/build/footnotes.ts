@@ -32,9 +32,9 @@ export function loadFootnotes(root: Element | null, ctx: RunContext): Map<string
 
 /**
  * One note, which the epub:type pair with its reference lets readers show as a popup.
- * `back` is the id of the reference its number links back to, and `shown` its number in print where that is another.
+ * `back` is the id of the reference its number links back to, and `shown` its number or sign in print where that is another.
  */
-export function footnoteDiv(n: number, paras: string[], back = `back_note_${n}`, shown = n): string {
+export function footnoteDiv(n: number, paras: string[], back = `back_note_${n}`, shown: number | string = n): string {
   const body = (paras.length ? paras : [""])
     .map((text, i) => (i === 0 ? `<a href="#${back}" title="返回">${shown}</a> ${text}` : text))
     .map((text) => `<p class="word-wrap-break-word">${text}</p>`)
@@ -59,6 +59,10 @@ export interface NoteUse {
 /** Numbers notes across the whole book and lists those of each chapter at its end. */
 export class Footnotes implements FootnoteCollector {
   private readonly numbers = new Map<string, number>();
+  /** What each note is shown by. */
+  private readonly shown = new Map<string, number | string>();
+  /** How many are shown by a sign, which are not counted with the others. */
+  private signs = 0;
   /** References made so far to each note, to keep their ids unique. */
   private readonly refs = new Map<number, number>();
   private used: NoteUse[] = [];
@@ -67,8 +71,8 @@ export class Footnotes implements FootnoteCollector {
   /** Those that are in the book already, as one list may have the notes of several chapters. */
   private readonly titled = new Set<NoteTitle>();
 
-  /** `printed` has the number each note is shown by, which is the one it is counted by unless given, and `titles` what the list it is from is called, if anything. */
-  constructor(private readonly notes: Map<string, string[]>, private readonly printed: ReadonlyMap<string, number> = new Map(), private readonly titles: ReadonlyMap<string, NoteTitle> = new Map()) {}
+  /** `printed` has the number or sign each note is shown by, which is the one it is counted by unless given, and `titles` what the list it is from is called, if anything. */
+  constructor(private readonly notes: Map<string, string[]>, private readonly printed: ReadonlyMap<string, number | string> = new Map(), private readonly titles: ReadonlyMap<string, NoteTitle> = new Map()) {}
 
   /** Adds a note that is not Word's own, by an id of the caller's. */
   add(id: string, paras: string[]): void {
@@ -84,10 +88,13 @@ export class Footnotes implements FootnoteCollector {
     if (n === undefined) {
       n = this.numbers.size + 1;
       this.numbers.set(noteId, n);
+      const own = this.printed.get(noteId);
+      if (typeof own === "string") this.signs += 1;
+      this.shown.set(noteId, own ?? n - this.signs);
     }
     const seen = (this.refs.get(n) ?? 0) + 1;
     this.refs.set(n, seen);
-    const shown = this.printed.get(noteId) ?? n;
+    const shown = this.shown.get(noteId)!;
     const anchor = seen === 1 ? `back_note_${n}` : `back_note_${n}_${seen}`;
     this.used.push({ n, id: noteId, anchor });
     return (
@@ -130,7 +137,7 @@ export class Footnotes implements FootnoteCollector {
         if (own && own !== title) divs.push(`<p class="${NOTE_TITLE}"${this.titled.has(own) ? ' data-source="name"' : ""}>${escapeHtml(own.text)}</p>`);
         if (own) this.titled.add(own);
         title = own ?? title;
-        divs.push(footnoteDiv(n, this.notes.get(id) ?? [], anchor, this.printed.get(id)));
+        divs.push(footnoteDiv(n, this.notes.get(id) ?? [], anchor, this.shown.get(id)));
       } else {
         for (let i = 0; i < parts.length; i++) parts[i] = parts[i]!.replaceAll(`href="#note_${n}"`, `href="${home}#note_${n}"`);
       }

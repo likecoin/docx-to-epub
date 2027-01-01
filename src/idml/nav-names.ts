@@ -1,5 +1,5 @@
 import type { ReportItem } from "../types.js";
-import { CONTENTS, DASH, NAMES, PAGE_NUMBER, SPREAD, closedUp, isLatinGap, isMatter, isNamedBeside, isNumber, nameAfterNumber, numberApart, notWide, withoutMarks, withSecondLine, signedEntry } from "./headings.js";
+import { CONTENTS, DASH, NAMES, PAGE_NUMBER, SPREAD, closedUp, isLabel, isLatinGap, isMatter, isNamedBeside, isNumber, nameAfterNumber, numberApart, notWide, withoutMarks, withSecondLine, signedEntry } from "./headings.js";
 import { compareLetters, indexAfter, plainDigits } from "../text/letters.js";
 import { append } from "./lists.js";
 import { hanOf, lettersOf } from "./print.js";
@@ -94,7 +94,7 @@ export function navName(text: string): string {
   const own = oneGap(notWide(withoutSigns(withoutMarks(text)).trim()).replace(SPREAD, "$1$2").replace(/\s*[︱︳]\s*/g, DASH)).replace(/^[－–—-]\s*/, "").replace(AFTER_PREFACE, "$1\u3000").replace(/\s+[－–-](?=\S)/g, "\u3000");
   const name = nameAfterNumber(own);
   const numbered = name && !/^[／/]/.test(name) && own.endsWith(name) ? own.slice(0, -name.length).replace(/\s+$/, "\u3000") + name : own;
-  return numberApart(closedUp(numbered.replace(/(?<=[\p{Script=Han}》」）】]) (?=\p{Script=Han})/gu, "\u3000")).replace(/(?<=[：，、；！？])\u3000/g, "").replace(/\s+(?=[／/]\S)/g, ""));
+  return numberApart(closedUp(numbered.replace(/(?<=[\p{Script=Han}》」）】]) (?=\p{Script=Han})/gu, "\u3000")).replace(/(?<=[：，、；！？])\u3000/g, "").replace(/\s+(?=[／/]\S|[、，])/g, ""));
 }
 
 /** Names of so many letters or more may be told to be the same by how many of them they share. */
@@ -111,8 +111,8 @@ const NEAR_LINE = 1.1;
 
 /** What a text says in other scripts than Han. */
 const withoutHan = (text: string): string => lettersOf(text).replace(/\p{Script=Han}/gu, "");
-/** What a text says but for its spaces. */
-const unspacedOf = (text: string): string => text.replace(/\s/g, "");
+/** What a text says but for its spaces, and how wide its slashes are. */
+const unspacedOf = (text: string): string => text.replace(/\s/g, "").replace(/／/g, "/");
 /** What a preface is called, before whoever wrote it. */
 const isPreface = (text: string): boolean => PREFACE.test(text.trim()) || isMatter({ text: text.trim().split(/[・·／/｜|\s]/)[0]! });
 
@@ -143,6 +143,20 @@ export function navNames(book: IdmlBook, titles: { own: number[]; text: string }
   });
   const entries: Entry[] = lines.flatMap((at, i) => {
     if (used.has(at)) return [];
+    // The number of a chapter may have a line over its name, or over the lines of that.
+    if (isLabel(infos[at]!.text)) {
+      let said = infos[at]!.text.trim();
+      for (const [n, next] of lines.slice(i + 1, i + 2 + PIECES).entries()) {
+        const [more] = entryOf(next, infos[next]!.text, keys);
+        if (!more || isLabel(infos[next]!.text)) break;
+        said += `${n ? "" : " "}${more.name}`;
+        // A chapter that has its number nowhere but in the list is named by what is under that.
+        if (!keys.has(lettersOf(said)) && keys.has(lettersOf(more.name))) break;
+        if (!keys.has(lettersOf(said)) && more.folio === null) continue;
+        for (const one of lines.slice(i + 1, i + 2 + n)) used.add(one);
+        return [{ at, name: said, folio: more.folio }];
+      }
+    }
     const led = infos[at]!.text.split("\n").map((line) => (leads ? partsOf(line, leads) : null) ?? { name: line, folio: null });
     let text = led.map(({ name }) => name).join("\n");
     // It may go on under the number of its page, on a line of the paragraph or in the next one.
@@ -170,10 +184,20 @@ export function navNames(book: IdmlBook, titles: { own: number[]; text: string }
       }
       if (said !== first.name) return [{ at, name: said, folio }];
     }
-    // The name of a part may stand before its first chapter.
+    // The name of a part may stand before its first chapter, the title of which may be on the line after too.
     if (first) {
-      const part = all.find(({ text: own }) => first.name.startsWith(`${own.trim()} `) && keys.has(lettersOf(after(first.name, lettersOf(own).length))));
-      if (part) return [{ at, name: part.text, folio: null }, { at, name: after(first.name, lettersOf(part.text).length).trim(), folio: first.folio }];
+      let [said, folio] = [first.name, first.folio];
+      for (const next of [null, ...lines.slice(i + 1, i + 1 + PIECES)]) {
+        if (next !== null) {
+          const [more] = folio === null ? entryOf(next, infos[next]!.text, keys) : [];
+          if (!more) break;
+          [said, folio] = [`${said}\n${more.name}`, more.folio];
+        }
+        const part = all.find(({ text: own }) => said.startsWith(`${own.trim()} `) && keys.has(lettersOf(after(said, lettersOf(own).length))));
+        if (!part) continue;
+        if (next !== null) for (const one of lines.slice(i + 1, lines.indexOf(next) + 1)) used.add(one);
+        return [{ at, name: part.text, folio: null }, { at, name: after(said, lettersOf(part.text).length).trim(), folio }];
+      }
     }
     // Two entries may stand in one paragraph, each on its line.
     const own = text.split("\n").flatMap((line, n) => entryOf(at, line, keys).map((one) => ({ ...one, folio: one.folio ?? led[n]?.folio ?? null })));
@@ -238,6 +262,8 @@ export function navNames(book: IdmlBook, titles: { own: number[]; text: string }
     const writer = isOnly && lettersOf(entry.name) === lettersOf(title.text) ? writerOf(entry) : undefined;
     if (writer !== undefined) names.set(title.own[0]!, navName(title.text) + afterGap(writer));
     else if (isOnly && isNumberedOver(entry, title)) names.set(title.own[0]!, navName(title.text));
+    // The list may part the two halves of a title by a space or a line where the book has a colon.
+    else if (isOnly && /[：:]/.test(title.text) && !/[：:]/.test(entry.name) && unspacedOf(entry.name) === unspacedOf(title.text).replace(/[：:]/, "") && /\s/.test(entry.name)) names.set(title.own[0]!, navName(title.text));
     else if (isOnly && unspacedOf(entry.name) !== unspacedOf(title.text)) names.set(title.own[0]!, `${navName(spacedAs(entry.name, title.own.map((at) => infos[at]!.text).join("\n")))}${afterGap(restOf(entry, title))}`);
     return false;
   });

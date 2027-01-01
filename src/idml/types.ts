@@ -1,3 +1,4 @@
+import type { Place } from "./print.js";
 import type { FontClass } from "../types.js";
 import type { ParaLook } from "./looks.js";
 
@@ -52,6 +53,8 @@ export interface StoryPara {
   setInHere?: string;
   /** What was among its words that print does not show, as it is drawn in no colour. */
   unpainted?: { text: string; whole: string; kept: string }[];
+  /** Where print begins it, and the letters of its parts, where these were in two frames and may stand apart there. */
+  split?: { place: Place; parts: string[] };
   /** Its words where all of them are in no colour, or those of its cells that are so, which are kept unless print shows none. */
   unseen?: string[];
   /** For one with a sign © that the file has no code for. */
@@ -106,7 +109,7 @@ export interface StoryPara {
 
 /** Text of the file that is not in the EPUB, and why. */
 export interface LeftOut {
-  reason: "master" | "hidden" | "pasteboard" | "no-frame" | "not-in-pdf" | "running-head" | "endnote-story" | "contents" | "note-number" | "in-picture" | "title-ornament" | "unpainted" | "covered" | "overset" | "no-glyph" | "told";
+  reason: "master" | "hidden" | "pasteboard" | "no-frame" | "not-in-pdf" | "running-head" | "endnote-story" | "contents" | "note-number" | "in-picture" | "title-ornament" | "unpainted" | "covered" | "pattern" | "overset" | "no-glyph" | "told";
   /** One paragraph. */
   text: string;
   /** The page it is on as InDesign names it, null when on none. */

@@ -54,7 +54,7 @@ describe("an imprint with its labels in a frame of their own", () => {
     expect(codes).not.toContain("conservation-failed");
     const NOTICE = "本書由山谷出版社出版&#x2028;燈塔街四號二樓全層&#x2028;電話二三四五六七八九";
     const apart = await imprint({ notice: NOTICE });
-    expect(apart.html).toMatch(/出版<br\/>燈塔街四號二樓全層<br\/>電話/);
+    expect(apart.html).toMatch(/出版<\/p>\s*<p>燈塔街四號二樓全層<\/p>\s*<p>電話/);
     expect(html).not.toContain("undefined");
   });
 

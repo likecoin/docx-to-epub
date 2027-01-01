@@ -1,7 +1,7 @@
 import type { ParaInfo, ReportItem } from "../types.js";
 import { isNumberedTitle } from "../rules/chapter-numbers.js";
 import { joinTitles, lookAt } from "./broken-titles.js";
-import { DATE, LARGER, NAMES, PROSE, TITLE_CHARS, chainFrom, isMatter, isNumber, type Titles } from "./headings.js";
+import { DATE, LARGER, NAMES, PROSE, TITLE_CHARS, chainFrom, isLabel, isMatter, isNumber, openingNumber, type Titles } from "./headings.js";
 import { append, mainOf } from "./lists.js";
 import { lettersOf, type PrintedPage } from "./print.js";
 import type { BookPara, IdmlBook } from "./read.js";
@@ -60,6 +60,27 @@ export function bringHalves(paragraphs: BookPara[], print: PrintedPage[], body: 
     if (!isBeside || !isUnder || isColumn || !isAlone) continue;
     paragraphs.splice(to, 1);
     paragraphs.splice(at + 1, 0, right);
+  }
+}
+
+/** So many chapters with their numbers in frames of their own, counted in a row, tell that this is how the book has them. */
+const LABELLED = 3;
+/** Puts the number of a chapter, which print has in a frame of its own beside the text, ahead of the name that its page opens with. */
+export function bringLabels(paragraphs: BookPara[], body: number): void {
+  const pages = new Map<number, BookPara[]>();
+  for (const para of paragraphs) if (!para.isPicture && textOf(para).trim()) append(pages, para.page, para);
+  const found = [...pages.values()].flatMap((own) => {
+    const [label, ...others] = own.filter((para) => para.isPlaced && isLabel(textOf(para)));
+    const [first] = own;
+    const isOpening = label && !others.length && first !== label && first!.story !== label.story && first!.table === null && (first!.size ?? 0) >= body * LARGER && (first!.size ?? 0) >= (label.size ?? 0);
+    const number = isOpening ? openingNumber(textOf(label)) : null;
+    return label && number ? [{ label, first: first!, n: number.n }] : [];
+  });
+  if (found.length < LABELLED || !found.every(({ n }, i) => i === 0 || n > found[i - 1]!.n)) return;
+  for (const { label, first } of found) {
+    paragraphs.splice(paragraphs.indexOf(label), 1);
+    paragraphs.splice(paragraphs.indexOf(first), 0, label);
+    [label.opensPage, first.opensPage] = [first.opensPage, false];
   }
 }
 

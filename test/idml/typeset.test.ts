@@ -1,8 +1,12 @@
 import JSZip from "jszip";
 import { describe, expect, it } from "vitest";
 import { buildIdmlWith } from "../../src/idml/build.js";
-import { readIdml, type IdmlBook } from "../../src/idml/read.js";
+import type { PageMatch } from "../../src/idml/print.js";
+import { lettersOf, type PrintedPage } from "../../src/idml/print.js";
+import { readIdml, type BookPara, type IdmlBook } from "../../src/idml/read.js";
 import { textOf } from "../../src/idml/stories.js";
+import type { Layout } from "../../src/idml/layout.js";
+import { closeLineEnds } from "../../src/idml/typeset.js";
 import { nodeImageProcessor } from "../../src/image/node.js";
 import { fakePdf, makeIdml, para } from "../helpers/make-idml.js";
 
@@ -319,6 +323,35 @@ describe("a sentence that is cut by hand where its line is full", () => {
     expect((await read(para(names.join("   ")), names))[0]).toBe(names.join("   "));
     // Two labels in one frame stand far apart.
     expect((await read(para(`${LINES[0]}   ${line}`), [LINES[0]!, "", "", line]))[0]).toBe(`${LINES[0]}   ${line}`);
+  });
+});
+
+describe("a tab within a sentence of Chinese", () => {
+  const LINES = ["一、牧人趕着羊群慢慢走過村口的老木橋，孩子圍坐聽故", "事，黃昏時分才慢慢回家去。"];
+  /** What a title says with a tab in it, its lines printed at `places` in a frame that ends at `edge`. */
+  function closed(own: string, lines: string[], places: [x: number, y: number][], edge = 310): string {
+    const set = lines.flatMap((line, i) => [...line].map((letter, at) => ({ letter, x: places[i]![0] + at * 10, y: places[i]![1] })).filter(({ letter }) => lettersOf(letter)));
+    const print = [{ letters: set.map(({ letter }) => letter).join(""), x: set.map(({ x }) => x), y: set.map(({ y }) => y) }] as unknown as PrintedPage[];
+    const tab = own.indexOf("\t");
+    const title = { inlines: [{ kind: "text", text: own.replace("\t", " "), marks: {} }], size: 10, story: "s", page: 0, place: { page: 0, at: 0 }, align: null, table: null, tab, columnsAt: [tab] } as unknown as BookPara;
+    const layout = { frames: [{ story: "s", page: 0, box: { x0: 40, y0: 60, x1: edge, y1: 400 } }] } as unknown as Layout;
+    closeLineEnds([title], print, { layout, match: { offset: 0 } as PageMatch, upright: new Set() });
+    return textOf(title);
+  }
+  const TWO: [number, number][] = [[40, 80], [40, 100]];
+
+  it.each([["alone", "\t"], ["after a space", " \t"], ["before a space", "\t "]])("is nothing in a title where it only sends the rest to the next line, %s", (_, gap) => {
+    expect(closed(LINES.join(gap), LINES, TWO)).toBe(LINES.join(""));
+  });
+
+  it("is a space within a line, where the line before has room, and between two short ones, as of a poem", () => {
+    expect(closed(LINES.join("\t"), LINES, [[40, 80], [300, 80]])).toBe(LINES.join(" "));
+    expect(closed(LINES.join("\t"), LINES, TWO, 350)).toBe(LINES.join(" "));
+    for (const edge of [115, 310]) expect(closed("牧人走過，山谷\t鐘聲響起，天亮", ["牧人走過，山谷", "鐘聲響起，天亮"], TWO, edge)).toBe("牧人走過，山谷 鐘聲響起，天亮");
+  });
+
+  it("is a space in the text, which stays as it was typed", async () => {
+    expect(await printed(LINES.join("\t"), [LINES], 310)).toBe(LINES.join(" "));
   });
 });
 

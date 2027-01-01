@@ -212,7 +212,7 @@ function countedOn(order: Placed[]): Placed[] {
 const joinedPara = (own: BookPara[]): BookPara => ({ ...own[0]!, charStyle: own.every((one) => one.charStyle === own[0]!.charStyle) ? own[0]!.charStyle : undefined, inlines: gapped(own), cells: own });
 
 /** The lines of a paragraph that breaks part, each with where it is printed, and with those next to it that only have signs. */
-function linesOf(para: BookPara, print: PrintedPage[]): { line: BookPara; signs: { before: BookPara[]; after: BookPara[] } }[] {
+export function linesOf(para: BookPara, print: PrintedPage[]): { line: BookPara; signs: { before: BookPara[]; after: BookPara[] } }[] {
   if (!para.inlines.some(({ kind }) => kind === "break")) return [{ line: para, signs: { before: [], after: [] } }];
   const parts = para.inlines.reduce<Inline[][]>((sum, one) => {
     if (one.kind === "break") sum.push([]);

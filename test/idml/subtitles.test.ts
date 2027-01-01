@@ -205,3 +205,26 @@ describe("a box over the title of a chapter", () => {
     expect(result.report.filter(({ code }) => code.startsWith("box-"))).toEqual([]);
   });
 });
+
+describe("the number of a chapter in a frame of its own beside the text", () => {
+  const NUMBERS = ["Chapter 1", "Chapter 2", "Chapter 3"];
+  const opening = (i: number, label = NUMBERS[i]!): Frame[] => [[NAMES[i]!, 40, 60, 18], body(i), [label, 250, 300 + 70 * i, 12]];
+  it("comes ahead of the name that the page opens with", async () => {
+    const { read } = await make(NUMBERS.map((_, i) => opening(i)));
+    expect(read.paragraphs.map(textOf).filter((text) => NUMBERS.includes(text) || NAMES.includes(text))).toEqual(NUMBERS.flatMap((label, i) => [label, NAMES[i]]));
+  });
+
+  it("is of a lesson too, and breaks nothing where its number is not known", async () => {
+    for (const unit of ["講", "课"]) {
+      const { read } = await make(["一", "二", "三"].map((n, i) => opening(i, `第${n}${unit}`)));
+      expect(read.paragraphs.map(textOf)).toEqual(expect.arrayContaining(["木橋", "漁網", "麥田"]));
+    }
+  });
+
+  it("stays where fewer pages have one, or they are not in a row", async () => {
+    for (const pages of [[0, 1].map((i) => opening(i)), [opening(0), opening(1, "Chapter 7"), opening(2)]]) {
+      const all = (await make(pages)).read.paragraphs.map(textOf);
+      expect(all.indexOf("Chapter 1")).toBeGreaterThan(all.indexOf(NAMES[0]!));
+    }
+  });
+});

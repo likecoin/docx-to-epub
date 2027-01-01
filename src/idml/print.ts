@@ -511,7 +511,7 @@ export function compareWithPrint({ paragraphs, notes, leftOut, layout, print, ma
   const printedOf = (page: number): number => print[page + match.offset]?.number ?? 0;
   const pageOf = (page: number): string => (printedOf(page) ? `PDF 第 ${printedOf(page)} 頁` : `INDD 第 ${layout.pages[page]?.label ?? "?"} 頁`);
   // What is kept apart in one paragraph is printed apart.
-  const own = paragraphs.filter(({ isOfMaster }) => !isOfMaster).flatMap((para) => (para.cells ?? [para]).map((one) => ({ para, letters: lettersOf(textOf(one)) })));
+  const own = paragraphs.filter(({ isOfMaster }) => !isOfMaster).flatMap((para) => (para.split?.parts ?? (para.cells ?? [para]).map(textOf)).map((text) => ({ para, letters: lettersOf(text) })));
   const bodies = [...notes.values()].flat().map((para) => lettersOf(textOf(para)));
   const texts = [...own.map(({ letters }) => letters), ...bodies, ...[...leftOut, ...new Set(noteTitles.values())].map(({ text }) => lettersOf(text))];
   const words = texts.join("");

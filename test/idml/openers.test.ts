@@ -392,6 +392,21 @@ describe("a spread that opens a chapter", () => {
   });
 });
 
+describe("the title of a page that goes in as a picture", () => {
+  it("has the dot of a name that only the printed contents has, marked as added", async () => {
+    const names = ["安娜貝爾的橋", "漁網", "麥田"];
+    const list = ["目錄", "安娜·貝爾的橋 2", "漁網 4", "麥田 6"];
+    const box: ItemSpec["box"] = [40, 60, 360, 540];
+    const { built, html } = await build({
+      pages: 7, styles,
+      stories: { list: list.map((line) => para(line)).join(""), ...Object.fromEntries(names.flatMap((name, i) => [[`t${i}`, para(name, { style: "title", size: 20 })], [`b${i}`, para(`${BODY}${name}`)]])) },
+      items: [{ page: 0, story: "list", box }, ...names.flatMap((_, i): ItemSpec[] => [{ page: 2 * i + 1, story: `t${i}`, box }, { page: 2 * i + 2, story: `b${i}`, box }])],
+    }, printed([list.map((line, i): Line => [40, 80 + 30 * i, line]), ...names.flatMap((name): Line[][] => [[[150, 100, name]], [[40, 80, `${BODY}${name}`]]])], Object.fromEntries([2, 4, 6].map((number) => [number, BELOW[1]]))), Object.fromEntries(names.map((name) => [name, "h1" as const])));
+    expect(html.join("")).toMatch(/<h1 class="displaynone">安娜<span class="[^"]+">[·・]<\/span>貝爾的橋<\/h1>/);
+    expect(find(built, "conservation-failed")).toBeUndefined();
+  });
+});
+
 describe("a title page", () => {
   const letter = '<Content>山谷來</Content><Polygon Self="letter"><Properties><PathGeometry><GeometryPathType><PathPointArray><PathPointType Anchor="0 0"/><PathPointType Anchor="20 20"/></PathPointArray></GeometryPathType></PathGeometry></Properties></Polygon>';
   const title = "第一章　山谷";
@@ -404,7 +419,7 @@ describe("a title page", () => {
 
   it("goes in as a picture where its title is drawn, of the book", async () => {
     const { built, html } = await front([[60, 500, "林晚晴著"]], { name: para("林晚晴著") }, [drawing(100, 100, 300, 400)], meta);
-    expect(html[0]).toMatch(/<div class="photo">\n<p[^>]*><img[^>]*alt="山谷來信　圖 1"\/><\/p>/);
+    expect(html[0]).toMatch(/<div class="photo">\n<p[^>]*><img[^>]*alt="山谷來信　林晚晴著"\/><\/p>/);
     expect(html[0]).not.toMatch(/<h\d/);
     expect(built.contents.map((one) => one.title)).toEqual([title]);
     expect(find(built, "title-pages")).toMatchObject({ level: "yellow", pages: [1] });
@@ -413,7 +428,7 @@ describe("a title page", () => {
 
   it("goes in whole where a letter of its title is a picture, though little is drawn there", async () => {
     const drawn = await front([[60, 80, "山谷來"], [60, 500, "林晚晴著"]], { title: para(letter), name: para("林晚晴著") }, [drawing(100, 70, 104, 74)], { ...meta, title: "山谷來信：晨霧" });
-    expect(drawn.html[0]).toMatch(/<p[^>]*><img[^>]*alt="山谷來信：晨霧　圖 1"\/><\/p>/);
+    expect(drawn.html[0]).toMatch(/<p[^>]*><img[^>]*alt="山谷來信：晨霧　林晚晴著"\/><\/p>/);
     expect(drawn.html[0]).not.toContain("山谷來</p>");
     const typed = await front([[60, 80, "山谷來信"], [60, 500, "林晚晴著"]], { title: para("山谷來信"), name: para("林晚晴著") }, [drawing(100, 70, 104, 74)], meta);
     expect(typed.html[0]).toContain("山谷來信</p>");
@@ -442,7 +457,7 @@ describe("a title page", () => {
     const parted = await front([[60, 80, "山谷"], [60, 120, "來信"]], { a: para("山谷"), b: para("來信") }, [drawing(100, 200, 300, 500)], { ...meta, title: "山谷來信：晨霧" });
     expect(parted.html[0]).toContain('alt="山谷來信：晨霧　圖 1"');
     const one = await front([[60, 80, "山谷"], [60, 500, "林晚晴著"]], { title: para(letter.replace("山谷來", "山谷")), name: para("林晚晴著") }, [drawing(100, 70, 104, 74)], meta);
-    expect(one.html[0]).toContain('alt="山谷來信　圖 1"');
+    expect(one.html[0]).toContain('alt="山谷來信　林晚晴著"');
   });
 
   it("is none for a word of its title among others", async () => {
@@ -487,7 +502,7 @@ describe("a title page", () => {
   it("is told of where print has neither the title nor the author typed in", async () => {
     const page = (own: typeof meta): ReturnType<typeof front> => front([[60, 100, "山谷來信"], [60, 500, "林晚晴著"]], { title: para("山谷來信"), name: para("林晚晴著") }, [], own);
     const wrong = await page({ title: "海邊的燈塔", author: "周遠" });
-    expect(find(wrong.built, "title-page-unfound")).toMatchObject({ level: "yellow", message: "找不到書名頁：書內的文字沒有你輸入的書名「海邊的燈塔」和作者「周遠」，可能是資料填錯，也可能是圖形字，請核對" });
+    expect(find(wrong.built, "title-page-unfound")).toMatchObject({ level: "yellow", message: "書內沒有書名頁，如需要請自行加上" });
     for (const own of [meta, { ...meta, title: "海邊的燈塔" }, { ...meta, author: "周遠" }]) expect(find((await page(own)).built, "title-page-unfound")).toBeUndefined();
   });
 

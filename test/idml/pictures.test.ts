@@ -410,18 +410,20 @@ describe("the pictures a model chose", () => {
 
   it("are not there where they are but a pale ground of a page with nothing to read", async () => {
     const PLACE = [60, 180, 340, 460];
-    const cut = async (light: number, { text, words = [] as string[], dark = 0 }: { text?: string; words?: string[]; dark?: number } = {}, reply = all("photo")) => {
+    const cut = async (light: number, { text, words = [] as string[], dark = 0, letters = 0 }: { text?: string; words?: string[]; dark?: number; letters?: number } = {}, reply = all("photo")) => {
       const made = await make({ images: [PLACE], reply, change: (pdf) => {
         pdf.render = paintedRender((x, y) => Array<number>(3).fill((x + y) % 100 < dark ? 40 : (x >> 3) % 2 ? light : 252));
         pdf.renderWithout = pdf.render;
       } });
       const paragraphs = made.book.paragraphs.map((para) => ({ ...para, page: para.page === 1 ? 0 : para.page }));
       if (text) paragraphs.push({ ...paragraphs[1]!, page: 2, inlines: [{ ...paragraphs[1]!.inlines[0]!, text } as (typeof paragraphs)[number]["inlines"][number]] });
-      const print = made.book.print.map((one) => (one.number === 2 ? { ...one, letters: "", x: [], y: [] } : one));
+      const print = made.book.print.map((one) => (one.number === 2 ? { ...one, letters: "溪".repeat(letters), x: Array<number>(letters).fill(20), y: Array<number>(letters).fill(20) } : one));
       const { plates, report } = await cutPlates({ ...made.book, paragraphs, print, lettering: words.map(() => ({ number: 2, box: { x0: 60, y0: 180, x1: 340, y1: 400 } })) }, made.pdf, await nodeImageProcessor(), [{ page: made.judged[0]!.page, reply: made.judged[0]!.reply }], new Set([0]), 0);
-      return [plates.length, report.find(({ code }) => code === "pictures-pale")?.pages];
+      return [plates.length, report.find(({ code, level }) => code === "pictures-pale-chosen" ? level === "yellow" : code === "pictures-pale" && level === "green")?.pages];
     };
     expect(await cut(220)).toEqual([0, [2]]);
+    // So is one under the text of its page.
+    expect(await cut(220, { letters: 60 })).toEqual([0, [2]]);
     // Whether a model takes it for a picture or not.
     expect(await cut(220, {}, ({ candidates }: PageCandidates) => saying([], candidates.map(({ id }) => id)))).toEqual([0, [2]]);
     for (const [light, own] of [[150, {}], [220, { dark: 3 }], [220, { text: "見上圖，牧人走過木橋。" }], [220, { words: ["溪"] }], [252, {}]] as const) expect((await cut(light, own as object))[1]).toBeUndefined();
@@ -1158,6 +1160,24 @@ describe("a chosen picture", () => {
       const { built, files } = await build([{ lines: CHAPTER }, { lines: IMPRINT }, { lines: [], images: [[100, 100, 300, 400]] }], [0]);
       expect(files.findIndex((html) => html.includes("<img"))).toBe(files.length - 2);
       expect(files.at(-1)).toContain("翻印必究");
+    });
+
+    it("goes in with the few lines set on it where it fills their page, which it then has to read", async () => {
+      const page = (lines: [number, string][]) => [{ lines: CHAPTER }, { lines, images: [[0, 0, 400, 600]] }, { lines: [[80, "第二章"], [110, LINES[1]!]] as [number, string][] }];
+      const { files, built } = await build(page([[300, "把溪水看做，"], [330, "我們走路的方式。"]]), [0, 4]);
+      const html = files.join("");
+      expect(html).toContain('alt="把溪水看做，　我們走路的方式。"');
+      expect(html).not.toContain("我們走路的方式。</p>");
+      expect(find(built, "conservation-failed")).toBeUndefined();
+      // More than that is text to read.
+      const long = await build(page([[300, LINES[0]!.repeat(4)]]), [0, 3]);
+      expect(long.files.join("")).toContain(`${LINES[0]!.repeat(4)}</p>`);
+    });
+
+    it("stands after such an imprint on the last page past an empty one, and is named by the book", async () => {
+      const { files } = await build([{ lines: CHAPTER }, { lines: IMPRINT }, { lines: [] }, { lines: [], images: [[100, 100, 300, 400]] }], [0]);
+      expect(files.at(-2)).toContain("翻印必究");
+      expect(files.at(-1)).toContain(`alt="${meta.title}　圖 1"`);
     });
 
     it.each([["set apart", false], ["of the running text", true]])("goes with the title it stands over, whatever short line %s is between", async (_, isFlow) => {

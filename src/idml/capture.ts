@@ -315,6 +315,8 @@ export function isPlainPaper(page: Raster, box: Box): boolean {
 /** How light all but the darkest of a pale picture is, to white, and how much that darkest is of it. */
 const LIGHT = 0.8;
 const DARKEST = 0.01;
+/** With more than this of what is on it dark, it is a drawing of thin dark lines. */
+const STROKES = 0.1;
 /** What is lighter than this is paper with nothing on it. */
 const BLANK = 0.985;
 
@@ -322,6 +324,30 @@ const lightAt = (data: Raster["data"], i: number): number => 0.3 * data[i * 4]! 
 
 /** Whether what a box shows is pale all over, as a picture printed as a ground is, and is there at all. */
 export function isPale(page: Raster, box: Box): boolean {
+  const { dark, seen } = tonesIn(page, box);
+  return seen > DARKEST && dark <= DARKEST && dark <= STROKES * seen;
+}
+
+/** A page with paper over the letters that start at these places on their lines, as large as this. */
+export function lettersCovered(page: Raster, spots: { x: number; y: number }[], size: number, scale: number): Raster {
+  const out = { width: page.width, height: page.height, data: page.data.slice() };
+  for (const { x, y } of spots) {
+    const box = inRaster(page, scaled({ x0: x - 0.3 * size, y0: y - 1.3 * size, x1: x + 1.3 * size, y1: y + 0.5 * size }, scale));
+    for (let row = box.y0; row < box.y1; row += 1) out.data.fill(255, (row * page.width + box.x0) * 4, (row * page.width + box.x1) * 4);
+  }
+  return out;
+}
+
+/** A drawing on a page takes at least so much of it, and leaves so much of its paper blank. */
+const DRAWN = [0.15, 0.5] as const;
+/** Whether a pale picture is drawn on paper, as a figure is, and is no ground that covers it. */
+export function isDrawnPale(page: Raster, box: Box): boolean {
+  const { dark, seen } = tonesIn(page, box);
+  return dark <= DARKEST && seen >= DRAWN[0] && seen <= DRAWN[1];
+}
+
+/** The shares of a box that are dark, and that are no blank paper. */
+function tonesIn(page: Raster, box: Box): { dark: number; seen: number } {
   const { data, width, height } = cropped(page, box);
   const count = width * height;
   let [dark, seen] = [0, 0];
@@ -330,7 +356,7 @@ export function isPale(page: Raster, box: Box): boolean {
     if (light < LIGHT * 255) dark += 1;
     if (light < BLANK * 255) seen += 1;
   }
-  return seen > DARKEST * count && dark <= DARKEST * count;
+  return count ? { dark: dark / count, seen: seen / count } : { dark: 0, seen: 0 };
 }
 
 /** A photograph has at least so many tones besides that of its ground, each in so much of the rest, and most of the rest passes from one into the next. */

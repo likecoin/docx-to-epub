@@ -23,4 +23,12 @@ describe("a photograph in a frame larger than it", () => {
     expect(unframed(frame, [page, box(80, 90, 320, 330)], [])).toEqual(frame);
     expect(unframed(frame, [page, box(100, 100, 140, 140)], [])).toEqual(frame);
   });
+
+  it("stays as it is where the edge of the frame cuts through another photograph, which it may show too", () => {
+    expect(unframed(frame, [page, photo, box(60, 110, 200, 170)], [])).toEqual(frame);
+    // So it may where there are several small ones.
+    const small = [110, 150, 190, 230].map((x) => box(x, 80, x + 30, 140));
+    expect(unframed(frame, [page, photo, ...small], [])).toEqual(frame);
+    expect(unframed(frame, [page, photo, small[0]!], [])).not.toEqual(frame);
+  });
 });
