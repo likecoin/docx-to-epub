@@ -514,7 +514,9 @@ function signedRows(paragraphs: BookPara[], body: number, used: ReadonlySet<Book
     for (const para of parts) {
       const start = signStart(runsOf(para));
       if (!start) {
-        last.get(story)!.paragraphs.push(para);
+        // One with a number is a note of its own, and what follows is of that.
+        if (startOf(para)) last.delete(story);
+        last.get(story)?.paragraphs.push(para);
         continue;
       }
       const note: Note = { n: circledNumber(start.text) ?? 1, page, story, paragraphs: [para], prefix: start.prefix };

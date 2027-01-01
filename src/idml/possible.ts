@@ -73,7 +73,7 @@ export function possibleTitles(infos: ParaInfo[], paragraphs: BookPara[], isOut:
   const letters = new Map<string, number>();
   for (const at of texts) if (!infos[at]!.headingLevel) letters.set(fonts.get(at)!, (letters.get(fonts.get(at)!) ?? 0) + textOf(paragraphs[at]!).length);
   const bodyFont = mainOf(letters);
-  const faceOf = (at: number): string => `${paragraphs[at]!.styleName}|${paragraphs[at]!.size}|${fonts.get(at)!}|${bolds.has(at)}`;
+  const faceOf = (at: number): string => `${paragraphs[at]!.styleName}|${paragraphs[at]!.size}|${fonts.get(at)!}|${fonts.get(at) === bodyFont && bolds.has(at)}`;
   /** The paragraphs in another font than the text or bolder, by how they are set, and the short lines among them that stand alone. */
   const faces = new Map<string, number[]>();
   const alone = new Set<number>();

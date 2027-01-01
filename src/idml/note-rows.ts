@@ -35,6 +35,17 @@ export function signMarks(text: string): { sign: string; text: string; at: numbe
   });
 }
 
+/** The places of those of some numbers that are in each of the longest runs that only go up: of two that cross each other alone, neither is. */
+function inEveryOrder(all: number[]): Set<number> {
+  const up: number[] = [];
+  const down: number[] = [];
+  for (let i = 0; i < all.length; i += 1) up[i] = 1 + Math.max(0, ...up.filter((_, j) => all[j]! < all[i]!));
+  for (let i = all.length - 1; i >= 0; i -= 1) down[i] = 1 + all.reduce((most, one, j) => (j > i && one > all[i]! ? Math.max(most, down[j]!) : most), 0);
+  const longest = Math.max(0, ...up);
+  const own = all.flatMap((_, i) => (up[i]! + down[i]! - 1 === longest ? [i] : []));
+  return new Set(own.filter((i) => own.filter((j) => up[j] === up[i]).length === 1));
+}
+
 /**
  * Pairs notes with marks of the same sign, both in the order of the book. A note stands on the page of its mark, or at most `behind` pages after it.
  * Those of a page go with the marks since the notes before, and then those left with the marks left near them, each where there are as many of both, in their order.
@@ -90,7 +101,10 @@ export function pairInOrder<N extends Signed, M extends Signed>(notes: N[], mark
   // Numbers come in the same order below as above: one that does not is not certain, unless it is alone with its mark.
   const place = new Map(marks.map((mark, i) => [mark, i]));
   const counted = notes.flatMap((note) => (out.has(note) && /\d/.test(note.sign) ? [{ note, at: place.get(out.get(note)!)! }] : []));
-  for (const { note } of counted.filter(({ note: own, at }, i) => !sure.has(own) && counted.some((other, j) => i < j !== at < other.at))) out.delete(note);
+  const unsure = counted.filter(({ note }) => !sure.has(note));
+  const inOrder = inEveryOrder(unsure.map(({ at }) => at));
+  const isTurned = ({ note, at }: (typeof counted)[number]): boolean => counted.some((other, i) => sure.has(other.note) && i < counted.findIndex((one) => one.note === note) !== other.at < at);
+  for (const one of unsure.filter((own, i) => !inOrder.has(i) || isTurned(own))) out.delete(one.note);
   return out;
 }
 

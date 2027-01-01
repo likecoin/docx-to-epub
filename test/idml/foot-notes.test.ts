@@ -345,6 +345,13 @@ describe("notes of signs in frames on page after page", () => {
     proved(made);
   });
 
+  it("do not take in a note under them that has a number", async () => {
+    const made = await book(5, [{ on: [[0, 40, [at(0, "＊")]], ...LATER] }, notes(0, ["＊橋在村口。", "3 霧在山上。"]), ...REST]);
+    expect(made.notes).toContain("橋在村口。");
+    expect(made.notes.join("")).not.toContain("霧在山上");
+    proved(made);
+  });
+
   it("are not taken from a list in the text, a figure or a few frames", async () => {
     const list = await book(5, [{ on: [[0, 40, [`${LINES[0]}：①霧；②鐘；③船。`, LINES[1]!]], [2, 40, [`如圖②，${LINES[2]}`]], [3, 40, [LINES[3]!]], [4, 40, [LINES[4]!]]] }, ...REST]);
     expect(list.links).toBe(0);

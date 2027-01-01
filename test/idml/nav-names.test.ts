@@ -25,6 +25,7 @@ describe("the names in the contents of an EPUB", () => {
   });
   it("write a number as the list does, also where one letter of the name is another", () => {
     expect(named(["第一部 山谷的燈  3", "第二章 麥田的啟示  5"], [["第1部　山谷的燈", "3"], ["第2章　麥田的啓示", "5"]]).titles).toEqual(["第一部　山谷的燈", "第二章　麥田的啓示"]);
+    expect(named(["◆第二章 麥田的啟示◆  5"], [["第2章　麥田的啓示", "5"]]).titles).toEqual(["第二章　麥田的啓示"]);
     const part = named(["第一部 麥田的啟示  5"], [["第一部　麥田的啓示", "5"]]);
     expect(part.titles).toEqual(["第一部　麥田的啓示"]);
     expect(part.told["contents-wording"]).toContain("麥田的啓示");

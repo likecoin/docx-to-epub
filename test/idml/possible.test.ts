@@ -35,6 +35,11 @@ describe("lines that may be titles", () => {
     expect(listed([...names, ...names].map(kai))).toEqual([]);
     expect(listed(names.flatMap((name) => [kai(name), [TEXT] as Line, kai(TEXT), [TEXT] as Line]))).toEqual([]);
   });
+  it("are one group in a font of their own, though some are bold too", () => {
+    const kai = (text: string, bold: boolean): Line => [text, { inlines: [{ kind: "text", text, marks: { font: "kai", bold } }] } as unknown as Partial<BookPara>];
+    const names = ["過橋的人", "提燈", "船夫收網"];
+    expect(listed(names.flatMap((name, i) => [kai(name, i === 1), [TEXT] as Line]))).toEqual([names]);
+  });
   it("are in bold letters, be it not the style that is bold, three times or more", () => {
     const bold = (text: string): Line => [text, { styleName: "小題", inlines: [{ kind: "text", text, marks: { bold: true } }] } as unknown as Partial<BookPara>];
     const names = ["過橋的人", "提燈", "船夫收網"];

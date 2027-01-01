@@ -277,6 +277,7 @@ export function navNames(book: IdmlBook, titles: { own: number[]; text: string }
     const isAlone = title !== undefined && !others.length && !taken.has(title) && left.filter((one) => one.folio === folio).length === 1;
     const alike = folio === null && !nameAfterNumber(name) ? alikeTo(name) : undefined;
     const tellOf = (one: Title): void => void differ.push({ number: pageIn(book, at), said: `「${navName(name)}」，正文是「${one.text}」` });
+    const [own, named] = [withoutMarks(name).trim(), nameAfterNumber(name)];
     // Prefaces of one name may be listed under it by their writers alone.
     if (title && !others.length && isPreface(title.text) && (taken.get(title)?.every((entry) => entry.folio === null) || (isAlone && NAMES.test(name) && isNamedBeside(book, title.own, name)))) names.set(title.own[0]!, `${navName(title.text)}\u3000${navName(name)}`);
     else if (isAlone && /^[／/]/.test(name) && isPreface(title.text)) names.set(title.own[0]!, navName(title.text) + navName(name));
@@ -284,7 +285,7 @@ export function navNames(book: IdmlBook, titles: { own: number[]; text: string }
     // The number of a part, whoever else wrote the piece before, and the rest of an entry whose title has its name are no titles.
     else if (alike) tellOf(alike);
     // Its number is written as the list has it, though a letter of its name is not.
-    else if (isAlone && nameAfterNumber(name) && nameAfterNumber(title.text) && isSameChapter(titleKey(name), titleKey(title.text))) names.set(title.own[0]!, navName(name.slice(0, -nameAfterNumber(name).length) + nameAfterNumber(title.text)));
+    else if (isAlone && named && own.endsWith(named) && nameAfterNumber(title.text) && isSameChapter(titleKey(own), titleKey(title.text))) names.set(title.own[0]!, navName(own.slice(0, -named.length) + nameAfterNumber(title.text)));
     else if (folio === null || nameAfterNumber(name) || PART_NUMBER.test(name) || /^[／/]/.test(name) || (title && taken.has(title))) continue;
     else if (isAlone && hanOf(name) === hanOf(title.text) && withoutHan(name) === withoutHan(title.text)) continue;
     else if (isAlone) tellOf(title);

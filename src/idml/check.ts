@@ -263,7 +263,7 @@ export async function checkIdml(idml: Uint8Array, built: Uint8Array, omitted: Le
   const isNoteThere = (n: string): boolean => [...typed].some((number) => n.startsWith(number) && isThere(n.slice(number.length)));
   const hidden = leftOut.filter(({ reason }) => reason === "hidden" || reason === "unpainted" || reason === "title-ornament" || reason === "no-glyph").map(({ text }) => norm(text));
   const typedIn = typedNotes.length ? readTyped(typedNotes, source.blocks, hidden) : { changed: [], heads: [], uses: [], false: [] };
-  const changed = [...typedIn.changed, ...filled.map((own) => own.map(normalOf) as [string, string])];
+  const changed = [...typedIn.changed, ...filled.map((own) => own.map((text) => normalOf(kept(text))) as [string, string])];
   const apart = new Set(lines.map((text) => normalOf(kept(text))));
   const parted = partedNotes.map((own) => ({ whole: normalOf(kept(own.join(""))), parts: own.map((text) => normalOf(kept(text))) }));
   const lost = source.blocks.filter((text, at) => {

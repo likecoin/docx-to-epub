@@ -189,7 +189,7 @@ export function pagedContents(infos: ParaInfo[], paragraphs: BookPara[], print: 
       // What a preface is called may have its own title after a colon, which the list leaves out.
       if (best && next && next < infos.length && best.title.length === 1 && isMatter(infos[next - 1]!) && /[：:]\s*$/.test(infos[next - 1]!.text) && lettersAt[next] && infos[next]!.text.length <= TITLE_CHARS && paragraphs[next]!.page === best.target && paragraphs[next]!.story === paragraphs[next - 1]!.story && sizeAt(next) === sizeAt(next - 1) && sizeAt(next) >= body * LARGER) best.title.push(next);
       // Whoever the list names after a title, and the page with what they are on a line of its own, is none.
-      const signer = best && lettersOf(near.map((at) => signedEntry(inLine ?? infos[at]!.text)?.author ?? "").find(Boolean) ?? "");
+      const signer = best && lettersOf((inLine ? [inLine] : best.parts.map((at) => infos[at]!.text)).map((text) => signedEntry(text)?.author ?? "").find(Boolean) ?? "");
       const under = best && best.title.at(-1)! + 1;
       const own = (signer && under && paragraphs[under]?.page === best.target && infos[under]!.text.trim()) || "";
       if (own.length <= TITLE_CHARS && IN_BRACKETS.test(own) && lettersOf(own.replace(IN_BRACKETS, "")) === signer) out.authors.add(under!);
@@ -365,7 +365,9 @@ export function pagedContents(infos: ParaInfo[], paragraphs: BookPara[], print: 
   const unnumbered = parts.length ? listed.filter((at) => !used.has(at)) : [];
   const matters = openings.filter((at) => {
     if (known.has(at)) return false;
-    const isListed = unnumbered.some((one) => lettersAt[one] === lettersAt[at]) && openings.filter((one) => lettersAt[one] === lettersAt[at]).length === 1;
+    // Afterwords to two books are told apart by the names of those, where the list has them.
+    const form = [writtenAt, lettersAt].find((own) => own[at] && unnumbered.some((one) => own[one] === own[at]));
+    const isListed = form !== undefined && openings.filter((one) => form[one] === form[at]).length === 1;
     const isAsParts = parts.length > 1 && looks.size === 1 && looks.has(setAs(at));
     return isAsParts ? isListed || isMatterAt(at) : isListed && isMatterAt(at) && at > pieces.at(-1)!.own[0]!;
   }).map((at) => ({ own: [at], level: 1 as Level }));

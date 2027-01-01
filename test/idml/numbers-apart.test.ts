@@ -62,6 +62,12 @@ describe("the number of a chapter in a frame of its own", () => {
     expect((await build()).report.map(({ code }) => code)).not.toContain("conservation-failed");
   });
 
+  it("is of the same words as the file where the title has a dash that is written another way", async () => {
+    const { texts, build } = await make(NAMES.map((name, i) => [...hollow(`${name}──河流`, `${i + 10}`), text(i)]));
+    expect(texts.some((one) => one.startsWith("第10章"))).toBe(true);
+    expect((await build()).report.map(({ code }) => code)).not.toContain("conservation-failed");
+  });
+
   it("stays where it is when two stand there", async () => {
     const { texts } = await make(NAMES.map((name, i) => [...hollow(name, `${i + 10}`), { text: ["7", "3", "8"][i]!, x: 64, y: 60, size: 12 }, text(i)]));
     expect(texts.some((one) => /^第\d/.test(one))).toBe(false);
@@ -101,6 +107,15 @@ describe("a list with the numbers of its pages ahead of titles that the book num
     expect(read.contents.size).toBe(3);
   });
 
+  it("has the afterwords to two books that it names without a page", async () => {
+    const two = ["《山谷》後記", "《河流》後記"];
+    const own = pages(50);
+    own[0]![1]!.text = `9 渡口的守則|${two.join("|")}`;
+    own.splice(-1, 1, ...two.map((name, i) => titled(name, i, 10)));
+    const { read } = await make(own);
+    expect(read.infos.filter(({ text, headingLevel }) => headingLevel === 1 && two.includes(text)).map(({ text }) => text)).toEqual(two);
+  });
+
   it("has what follows the last chapter in the part where the list does not set it apart", async () => {
     const { contents } = await (await make(pages(20))).build();
     expect(contents.find(({ title }) => title === "渡口的守則")?.level).toBe(2);
@@ -122,6 +137,16 @@ describe("whoever wrote a piece, on the line of its title", () => {
 
   it("stays with it where the gap is no wider than a space, or the list does not have them so", async () => {
     for (const made of [await make(book(" ")), await make(book("          ", "3 鐘聲"))]) expect(made.texts).not.toContain(WRITER);
+  });
+
+  it("is no title under each of several that one line of page numbers is for", async () => {
+    const names = [["木橋", "林溪"], ["漁網", "陳山"], ["麥田", "黃河"]];
+    const { read } = await make([
+      [{ text: names.map((one) => one.join("     ")).join("|"), x: 40, y: 60 }, { text: "2 3 4", x: 300, y: 60 }],
+      ...names.map(([name, writer], i): Frame[] => [{ text: name!, x: 40, y: 60, size: 12 }, { text: `${writer}（詩人）`, x: 40, y: 90, size: 12 }, text(i)]),
+    ]);
+    expect(read.contents.size).toBe(4);
+    expect(read.infos.filter(({ text, headingLevel }) => headingLevel && /詩人/.test(text))).toEqual([]);
   });
 
   it("is no title on a line of its own under that, as the list names them after it", async () => {
