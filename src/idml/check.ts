@@ -245,8 +245,8 @@ function readTyped(typed: TypedNote[], blocks: string[], hidden: string[]): { ch
 const EXCERPT = 40;
 const LISTED = 20;
 
-/** Proves that the EPUB has all the text of the IDML but what is named in `leftOut`, nothing more, and each note where it belongs. `lines` are those of paragraphs whose lines the build set apart, which may each stand elsewhere, `added` the titles that only print has, and `partedNotes` what paragraphs with several notes were parted into. */
-export async function checkIdml(idml: Uint8Array, built: Uint8Array, omitted: LeftOut[], typedNotes: TypedNote[] = [], lines: string[] = [], added: string[] = [], partedNotes: string[][] = []): Promise<{ notes: number; report: ReportItem[] }> {
+/** Proves that the EPUB has all the text of the IDML but what is named in `leftOut`, nothing more, and each note where it belongs. `lines` are those of paragraphs whose lines the build set apart, which may each stand elsewhere, `added` the titles that only print has, and `partedNotes` what paragraphs with several notes were parted into, and `filled` the titles that a number was put into, before and after. */
+export async function checkIdml(idml: Uint8Array, built: Uint8Array, omitted: LeftOut[], typedNotes: TypedNote[] = [], lines: string[] = [], added: string[] = [], partedNotes: string[][] = [], filled: [string, string][] = []): Promise<{ notes: number; report: ReportItem[] }> {
   const epub = await readable(built);
   const leftOut = omitted.map((one) => ({ ...one, text: kept(one.text) }));
   const [source, book, uses] = await Promise.all([readSource(idml), epubBlocks(epub), readNotes(epub)]);
@@ -263,6 +263,7 @@ export async function checkIdml(idml: Uint8Array, built: Uint8Array, omitted: Le
   const isNoteThere = (n: string): boolean => [...typed].some((number) => n.startsWith(number) && isThere(n.slice(number.length)));
   const hidden = leftOut.filter(({ reason }) => reason === "hidden" || reason === "unpainted" || reason === "title-ornament" || reason === "no-glyph").map(({ text }) => norm(text));
   const typedIn = typedNotes.length ? readTyped(typedNotes, source.blocks, hidden) : { changed: [], heads: [], uses: [], false: [] };
+  const changed = [...typedIn.changed, ...filled.map((own) => own.map(normalOf) as [string, string])];
   const apart = new Set(lines.map((text) => normalOf(kept(text))));
   const parted = partedNotes.map((own) => ({ whole: normalOf(kept(own.join(""))), parts: own.map((text) => normalOf(kept(text))) }));
   const lost = source.blocks.filter((text, at) => {
@@ -271,7 +272,7 @@ export async function checkIdml(idml: Uint8Array, built: Uint8Array, omitted: Le
     if (isThere(plain)) return false;
     // The arrows of a line may stand between the steps they lead to.
     if (ARROWS.test(plain) && [...plain.replace(/\s/g, "")].every(isThere)) return false;
-    const waysOf = (n: string): string[] => [n, ...without(n, hidden)].flatMap((way) => [way, ...typedIn.changed.flatMap(([from, to]) => (way.includes(from) ? [way.replace(from, () => to)] : []))]);
+    const waysOf = (n: string): string[] => [n, ...without(n, hidden)].flatMap((way) => [way, ...changed.flatMap(([from, to]) => (way.includes(from) ? [way.replace(from, () => to)] : []))]);
     const own = text.split("\u2028").map(normalOf).filter(Boolean);
     if (own.length > 1 && own.every((line) => waysOf(line).some((way) => apart.has(way) && isThere(way)))) return false;
     const ways = waysOf(plain);

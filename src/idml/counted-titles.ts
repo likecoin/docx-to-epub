@@ -14,7 +14,8 @@ const [SHARE, SAME] = [0.75, 0.5];
 const LARGER = 1.5;
 const ENDS = /[。，、；：,;:]$/;
 const CREDIT = /^(?:[文圖图譯译著]|作者|撰文|採訪|采访|攝影|摄影|口述|整理)\s*[／/｜|:：]/;
-const IN_BRACKETS = /\s*[（(][^（()）]+[)）]$/;
+/** What is in brackets after a name, as who they are. */
+export const IN_BRACKETS = /\s*[（(][^（()）]+[)）]$/;
 
 /** The chapters of a book that print counts by a large number under the name of each. */
 export interface CountedTitles {

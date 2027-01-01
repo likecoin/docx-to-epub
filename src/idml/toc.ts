@@ -1,5 +1,6 @@
 import type { ParaInfo } from "../types.js";
-import { CONTENTS, LARGER, PAGE_NUMBER, PROSE, TITLE_CHARS, NAMES, isAlmost, isLabel, isMatter, isNumber as isNumberLine, sayingsOf, sortedLetters, type Level } from "./headings.js";
+import { CONTENTS, LARGER, PAGE_NUMBER, PROSE, TITLE_CHARS, NAMES, isAlmost, isLabel, isMatter, isSameChapter, isNumber as isNumberLine, sayingsOf, signedEntry, sortedLetters, titleKey, type Level } from "./headings.js";
+import { IN_BRACKETS } from "./counted-titles.js";
 import { isNumberedTitle, parseChineseNumber } from "../rules/chapter-numbers.js";
 import { plainDigits } from "../text/letters.js";
 import { append } from "./lists.js";
@@ -83,9 +84,10 @@ interface Match {
   isMatter: boolean;
 }
 
-/** The name of a part on the list, by its first line and the letters of all of it. */
+/** The name of a part on the list, by its first line, and the words and the letters of all of it. */
 interface Head {
   at: number;
+  text: string;
   letters: string;
 }
 
@@ -99,14 +101,20 @@ interface Part {
 export function pagedContents(infos: ParaInfo[], paragraphs: BookPara[], print: PrintedPage[], names: string[], { body, isVertical }: { body: number; isVertical: boolean }): PagedContents {
   const pages = new Map<number, number[]>();
   paragraphs.forEach(({ page }, at) => append(pages, page, at));
-  const lettersAt = infos.map(({ text }) => (text.length <= TITLE_CHARS * 2 ? lettersOf(text) : ""));
+  const lettersAt = infos.map(({ text }) => (text.length <= TITLE_CHARS * 2 ? titleKey(text) : ""));
+  const writtenAt = infos.map(({ text }) => (text.length <= TITLE_CHARS * 2 ? lettersOf(text) : ""));
+  /** The letters of each line with its number as one sign, and as they are, for a number that is on several lines. */
+  const forms = [lettersAt, writtenAt];
+  const lettersIn = (form: string[], own: number[]): string => own.map((at) => form[at]!).join("");
+  /** How many of some lines say a name, 0 where they do not. */
+  const countOf = (own: number[], letters: string): number => Math.max(...forms.map((form) => own.findIndex((_, n) => lettersIn(form, own.slice(0, n + 1)) === letters) + 1));
   const sizeAt = (at: number): number => infos[at]!.fontSizePt ?? 0;
   const across = (at: number): number | null => {
     const { place } = paragraphs[at]!;
     return place && (isVertical ? print[place.page]!.x[place.at]! : print[place.page]!.y[place.at]!);
   };
 
-  const found: { own: number[]; page: number; isMatter: boolean; size: number; by: number[] }[] = [];
+  const found: { own: number[]; page: number; isMatter: boolean; size: number; by: number[]; text: string }[] = [];
   const out: PagedContents = { paragraphs: new Set(), titles: [], missed: [], labels: new Set(), authors: new Set(), over: new Set(), unsure: new Set() };
   const used = new Set<number>();
   const listed: number[] = [];
@@ -129,7 +137,7 @@ export function pagedContents(infos: ParaInfo[], paragraphs: BookPara[], print: 
   /** The pages of a number, which the text may begin again after the front matter. */
   const targetsOf = (named: number): number[] => names.flatMap((name, target) => ((/^\d+$/.test(name) ? Number(name) : ROMAN_ALONE.test(name) ? ofRoman(name) : NaN) === named ? [target] : []));
   /** What some lines of the list may say of a title, each by its letters. */
-  const sayings = (parts: number[], text: string): { parts: number[]; letters: string }[] => [...new Set(sayingsOf(text).map(lettersOf))].filter(Boolean).map((letters) => ({ parts, letters }));
+  const sayings = (parts: number[], text: string): { parts: number[]; letters: string }[] => [...new Set(sayingsOf(text).flatMap((one) => [titleKey(one), lettersOf(one)]))].filter(Boolean).map((letters) => ({ parts, letters }));
   /** A title that print could not place, and so is still at the end of the page before its own. */
   const strayOf = (page: number, targets: number[], said: { parts: number[]; letters: string }[]): { target: number; title: number[]; parts: number[]; size: number; length: number } | undefined =>
     targets.flatMap((target) => {
@@ -154,32 +162,37 @@ export function pagedContents(infos: ParaInfo[], paragraphs: BookPara[], print: 
       });
       const openings = targets.map((target) => ({ target, opening: (pages.get(target) ?? []).filter((at) => infos[at]!.text && !infos[at]!.inTable).filter((at, i) => i < OPENING || sizeAt(at) >= body * LARGER) }));
       const options = openings.flatMap(({ target, opening }) => opening.flatMap((_, i) =>
-        Array.from({ length: PARTS }, (_, n) => opening.slice(i, i + n + 1)).filter((title, n) => title.length === n + 1 && title.every((at) => lettersAt[at])).flatMap((title) => {
-          const letters = title.map((at) => lettersAt[at]).join("");
+        Array.from({ length: PARTS }, (_, n) => opening.slice(i, i + n + 1)).filter((title, n) => title.length === n + 1 && title.every((at) => lettersAt[at])).flatMap((title) => forms.filter((form, n) => !n || title.some((at) => form[at] !== lettersAt[at])).flatMap((form) => {
+          const letters = lettersIn(form, title);
           // What stands under the name of a preface is of its title only where the list says it all.
           if (title.length > 1 && isMatter(infos[title[0]!]!) && !said.some((one) => one.letters === letters)) return [];
-          const head = lettersAt[title[0]!]!;
+          const head = form[title[0]!]!;
           // The number tells a chapter whose name the list has in a few other letters, and a preface may be called by more of the word.
           const isNumbered = title.length > 1 && parseChineseNumber(head) !== null;
           const name = letters.slice(head.length);
-          const almost = isNumbered ? said.find((one) => one.letters.startsWith(head) && isAlmost(one.letters.slice(head.length), name)) : isMatter(infos[title[0]!]!) ? said.find((one) => one.letters === letters.replace(/(?<=^序)[言文]$/, "")) : undefined;
+          const almost = isNumbered ? said.find((one) => one.letters.startsWith(head) && isAlmost(one.letters.slice(head.length), name)) : isMatter(infos[title[0]!]!) ? said.find((one) => one.letters === letters.replace(/(?<=^序)[言文]$/, "")) : title.length === 1 ? said.find((one) => isSameChapter(one.letters, letters)) : undefined;
           const exact = said.find((one) => {
             // What follows is within the paragraph that the title ends in.
-            const isWithin = letters.length - one.letters.length < lettersAt[title.at(-1)!]!.length;
+            const isWithin = letters.length - one.letters.length < form[title.at(-1)!]!.length;
             const rest = isWithin && letters.startsWith(one.letters) ? letters.slice(one.letters.length) : null;
             // The page may name the author after the title, and the list say the title in another language too.
             const isPreface = title.length === 1 && isMatter(infos[title[0]!]!) && one.letters.startsWith(letters);
             const more = isPreface ? one.letters.slice(letters.length) : "";
-            return (one.letters.length === letters.length && sortedLetters(one.letters) === sortedLetters(letters)) || (rest && texts.some((at) => lettersAt[at] === rest)) || (more && (/^[a-z]+$/i.test(more) || opening.some((at) => at > title[0]! && lettersAt[at] === more)));
+            return (one.letters.length === letters.length && sortedLetters(one.letters) === sortedLetters(letters)) || (rest && texts.some((at) => form[at] === rest)) || (more && (/^[a-z]+$/i.test(more) || opening.some((at) => at > title[0]! && form[at] === more)));
           });
           const same = exact ?? almost;
           return same ? [{ target, title, parts: same.parts, size: Math.max(...title.map(sizeAt)), length: letters.length, isExact: exact !== undefined }] : [];
-        }),
+        })),
       ));
       const [best = strayOf(page, targets, said)] = options.sort((a, b) => Number(b.isExact) - Number(a.isExact) || b.size - a.size || b.length - a.length);
       const next = best && best.title.at(-1)! + 1;
       // What a preface is called may have its own title after a colon, which the list leaves out.
       if (best && next && next < infos.length && best.title.length === 1 && isMatter(infos[next - 1]!) && /[：:]\s*$/.test(infos[next - 1]!.text) && lettersAt[next] && infos[next]!.text.length <= TITLE_CHARS && paragraphs[next]!.page === best.target && paragraphs[next]!.story === paragraphs[next - 1]!.story && sizeAt(next) === sizeAt(next - 1) && sizeAt(next) >= body * LARGER) best.title.push(next);
+      // Whoever the list names after a title, and the page with what they are on a line of its own, is none.
+      const signer = best && lettersOf(near.map((at) => signedEntry(inLine ?? infos[at]!.text)?.author ?? "").find(Boolean) ?? "");
+      const under = best && best.title.at(-1)! + 1;
+      const own = (signer && under && paragraphs[under]?.page === best.target && infos[under]!.text.trim()) || "";
+      if (own.length <= TITLE_CHARS && IN_BRACKETS.test(own) && lettersOf(own.replace(IN_BRACKETS, "")) === signer) out.authors.add(under!);
       return best ? [{ by, title: best.title, parts: best.parts, page: best.target, isMatter: [best.title[0]!, ...(line === null ? [] : near.filter((at) => across(at) !== null))].some((at) => isMatter(infos[at]!)) }] : [];
     });
     // One at the end of the page before is of no second number.
@@ -206,8 +219,8 @@ export function pagedContents(infos: ParaInfo[], paragraphs: BookPara[], print: 
     };
     // A Roman number that is beside no title is of the page the list is on.
     for (const one of numbers) if (!known.has(one) && !isCounter(one.at) && (one.n >= 0 || one.title)) out.missed.push({ page: paragraphs[one.at]!.page, targets: targetsOf(one.n), text: one.title ? `${one.title} ${one.n}` : infos[one.at]!.text.trim() });
-    for (const { title, parts, page: target, isMatter: isApart } of matches) {
-      found.push({ own: title, page: target, isMatter: isApart, size: Math.max(...parts.map(sizeAt)), by: parts });
+    for (const { by, title, parts, page: target, isMatter: isApart } of matches) {
+      found.push({ own: title, page: target, isMatter: isApart, size: Math.max(...parts.map(sizeAt)), by: parts, text: by.title ?? infos[parts[0]!]!.text });
       for (const at of parts) used.add(at);
     }
     const end = own.map((at) => used.has(at) || isNumber(at)).lastIndexOf(true) + 1;
@@ -276,14 +289,15 @@ export function pagedContents(infos: ParaInfo[], paragraphs: BookPara[], print: 
     const { place } = paragraphs[at]!;
     if (!place) return null;
     const along = print[place.page]?.[isVertical ? "x" : "y"];
-    const [from, to] = [along?.[place.at], along?.[place.at + lettersAt[at]!.length - 1]];
+    const [from, to] = [along?.[place.at], along?.[place.at + lettersOf(infos[at]!.text).length - 1]];
     return from === undefined || to === undefined ? null : isVertical ? [-from, -to] : [from, to];
   };
-  /** How many of the pieces after the name of a part are of it: all, but for those with no number that the list sets well apart from the numbered ones before. */
-  const endOf = (all: { by: number[] }[]): number => {
-    const numbers = all.map(({ by }) => parseChineseNumber(ORDINAL.exec(plainDigits(infos[by[0]!]!.text))?.[1] ?? ""));
-    const count = numbers.findIndex((n) => n === null);
-    if (count < COUNTED || numbers.slice(count).some((n) => n !== null) || numbers.slice(1, count).some((n, i) => n !== numbers[i]! + 1)) return all.length;
+  /** How many of the pieces after the name of a part are of it: all, but for those with no number that the list sets well apart from the last numbered one, be there some with none between these, as an interlude. */
+  const endOf = (all: { by: number[]; text: string }[]): number => {
+    const numbers = all.map(({ text }) => parseChineseNumber(ORDINAL.exec(plainDigits(text))?.[1] ?? ""));
+    const counted = numbers.filter((n) => n !== null);
+    const count = numbers.lastIndexOf(counted.at(-1) ?? null) + 1;
+    if (counted.length < COUNTED || count === all.length || counted.some((n, i) => i > 0 && n !== counted[i - 1]! + 1)) return all.length;
     const gaps = all.slice(1, count + 1).map(({ by }, i) => {
       const before = all[i]!.by.at(-1)!;
       const [last, next] = [spanOf(before), spanOf(by[0]!)];
@@ -295,20 +309,20 @@ export function pagedContents(infos: ParaInfo[], paragraphs: BookPara[], print: 
   };
 
   // The names of parts have no number, and stand on a page of their own ahead of the first piece.
-  const heads = listed.flatMap((at, i): Head[] => Array.from({ length: HEAD_LINES }, (_, n) => listed.slice(i, i + n + 1)).filter((own, n) => own.length === n + 1 && own.every((one) => !used.has(one) && paragraphs[one]!.page === paragraphs[at]!.page && sizeAt(one) === sizeAt(at))).map((own) => ({ at, letters: own.map((one) => lettersAt[one]).join("") }))).filter(({ letters }) => letters.length > 1);
+  const heads = listed.flatMap((at, i): Head[] => Array.from({ length: HEAD_LINES }, (_, n) => listed.slice(i, i + n + 1)).filter((own, n) => own.length === n + 1 && own.every((one) => !used.has(one) && paragraphs[one]!.page === paragraphs[at]!.page && sizeAt(one) === sizeAt(at))).flatMap((own) => [...new Set(forms.map((form) => lettersIn(form, own)))].map((letters) => ({ at, text: own.map((one) => infos[one]!.text.trim()).join(" "), letters })))).filter(({ letters }) => letters.length > 1);
   const pieces = [...new Map(found.map((one) => [one.own[0]!, one])).values()].sort((a, b) => a.own[0]! - b.own[0]!);
   // Or no page at all, and are printed small over the title of each piece.
   const labelOf = ({ own: [first] }: { own: number[] }): Part | null => {
     const { page } = paragraphs[first!]!;
     const over = (pages.get(page) ?? []).filter((at) => at < first! && infos[at]!.text && !infos[at]!.inTable);
-    const head = over.length === 1 ? heads.find(({ letters }) => letters === lettersAt[over[0]!]) : undefined;
+    const head = over.length === 1 ? heads.find(({ letters }) => countOf(over, letters)) : undefined;
     return head === undefined ? null : { own: [over[0]!], head };
   };
   const titlesOfPieces = new Set(pieces.flatMap(({ own }) => own));
   /** Whether a page has but the name of a part, which need not be large there, or that and a title under it, in smaller letters or of a piece. */
   const isDivider = (at: number, letters: string): boolean => {
     const own = pages.get(paragraphs[at]!.page)!.filter((one) => infos[one]!.text || infos[one]!.inTable);
-    const count = own.findIndex((_, n) => own.slice(0, n + 1).map((one) => lettersAt[one]).join("") === letters) + 1;
+    const count = countOf(own, letters);
     const [under, ...more] = own.slice(count);
     return own[0] === at && count > 0 && !more.length && (under === undefined || (!infos[under]!.inTable && infos[under]!.text.length <= TITLE_CHARS && !PROSE.test(infos[under]!.text) && (titlesOfPieces.has(under) || (sizeAt(under) < sizeAt(at) && sizeAt(at) > body))));
   };
@@ -319,18 +333,18 @@ export function pagedContents(infos: ParaInfo[], paragraphs: BookPara[], print: 
     const ahead = heads.flatMap((head) =>
       Array.from({ length: Math.max(page - from, 0) }, (_, n) => pages.get(from + n) ?? []).flat()
         .flatMap((at) => {
-          if (!lettersAt[at] || !head.letters.startsWith(lettersAt[at])) return [];
+          if (!lettersAt[at] || !forms.some((form) => head.letters.startsWith(form[at]!))) return [];
           const isAlone = isDivider(at, head.letters);
           const own = Array.from({ length: HEAD_LINES * 2 }, (_, n) => at + n).filter((one) => paragraphs[one]?.page === paragraphs[at]!.page && lettersAt[one] && !out.paragraphs.has(one) && (sizeAt(one) >= body * LARGER || isAlone)).slice(0, HEAD_LINES);
-          const count = own.findIndex((_, n) => own.slice(0, n + 1).map((one) => lettersAt[one]).join("") === head.letters) + 1;
+          const count = countOf(own, head.letters);
           return count && own[0] === at && infos.slice(at, own[count - 1]! + 1).filter(({ text }) => text).length === count ? [{ own: own.slice(0, count), head }] : [];
         }),
     );
     const [best = labelOf(piece)] = ahead.sort((a, b) => sizeAt(b.head.at) - sizeAt(a.head.at) || b.head.letters.length - a.head.letters.length || sizeAt(b.own[0]!) - sizeAt(a.own[0]!));
     // Each piece of a part may be labelled with its name.
-    const isNew = best !== null && best.head.letters !== last;
+    const isNew = best !== null && lettersOf(best.head.text) !== last;
     if (best && !isNew) for (const at of best.own) out.labels.add(at);
-    if (best) last = best.head.letters;
+    if (best) last = lettersOf(best.head.text);
     return isNew ? [best] : [];
   });
   const under = parts.map(({ own: [at] }, i) => pieces.filter((one) => (!one.isMatter || labelOf(one)) && one.own[0]! > at! && one.own[0]! < (parts[i + 1]?.own[0] ?? Infinity)));
@@ -339,15 +353,9 @@ export function pagedContents(infos: ParaInfo[], paragraphs: BookPara[], print: 
   // A part of one piece may be only what that is called by, unless the list sets it larger.
   const isLarger = parts.length > 0 && parts.every(({ head }) => sizeAt(head.at) > Math.max(...pieces.map(({ size }) => size)));
   const lower = new Set(isLarger || under.some((own) => own.length > 1) ? under.flat() : []);
-  /** A name on several lines of the list, as far as its letters go. */
-  const textOfHead = ({ at, letters }: Head): string => {
-    let text = "";
-    for (let one = at; one < infos.length && lettersOf(text).length < letters.length; one += 1) text += `${infos[one]!.text.trim()} `;
-    return text.trim();
-  };
   // One without a page is a title only over what is under it.
   const named = parts.filter(({ own: [at] }, i) => sizeAt(at!) >= body * LARGER || under[i]!.some((one) => lower.has(one)));
-  out.titles = [...named.map(({ own, head }) => ({ own, level: 1 as Level, text: textOfHead(head) })), ...pieces.map((one) => ({ own: one.own, level: (lower.has(one) ? 2 : 1) as Level, text: one.by.map((at) => infos[at]!.text.trim()).join(" ") }))].sort((a, b) => a.own[0]! - b.own[0]!);
+  out.titles = [...named.map(({ own, head }) => ({ own, level: 1 as Level, text: head.text })), ...pieces.map((one) => ({ own: one.own, level: (lower.has(one) ? 2 : 1) as Level, text: one.by.map((at) => infos[at]!.text.trim()).join(" ") }))].sort((a, b) => a.own[0]! - b.own[0]!);
   // An afterword or the like may have no number on the list, or not be on it: where one page alone after all the pieces of the parts opens with its name, or where it is set as the names of the parts are.
   const known = new Set(out.titles.flatMap(({ own }) => own));
   const openings = [...pages.values()].flatMap((own) => own.find((one) => infos[one]!.text) ?? []).filter((at) => !out.paragraphs.has(at) && lettersAt[at] && sizeAt(at) >= body);

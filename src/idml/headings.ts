@@ -202,7 +202,29 @@ export const isTitleOrQuestion = (info: ParaInfo): boolean => isTitleLike(info) 
 /** Whether a line is as long as a paragraph, which takes more letters in Latin script. */
 const isLong = (text: string): boolean => text.length > (/\p{Script=Han}/u.test(text) ? 60 : 120);
 /** A title without the name of the book it is about, as 《山谷》解說. */
-const withoutBook = (text: string): string => text.replace(/^\s*《[^》]+》\s*(?=\S)/, "");
+export const withoutBook = (text: string): string => text.replace(/^\s*《[^》]+》\s*(?=\S)/, "");
+/** The number of a chapter or a part, by the letters of its title. */
+const COUNTED_BY = /^第([\d〇零一二三四五六七八九十百]{1,5})(?=[章回講讲課课部篇卷輯辑])/;
+/** Each number as one sign of its own, which no text has, so that 第12章 and 第21章 are not of the same letters. */
+const NUMBER_SIGNS = 0xe000;
+/** The letters of a title with its number as one sign, be it written 第一章 or 第1章. */
+export const withNumberSign = (letters: string): string =>
+  letters.replace(COUNTED_BY, (all, own: string) => {
+    const n = parseChineseNumber(own);
+    return n === null ? all : `第${String.fromCharCode(NUMBER_SIGNS + n)}`;
+  });
+/** What a title is told by, however its number is written, and without the book that a preface is to. */
+export const titleKey = (text: string): string => withNumberSign(lettersOf(isMatter({ text }) ? withoutBook(text) : text));
+/** Whether two titles are the same but for how their numbers are written, or for the book that one alone says its preface is to. */
+export function isSameTitle(one: string, other: string): boolean {
+  if (withNumberSign(lettersOf(one)) === withNumberSign(lettersOf(other))) return true;
+  return (withoutBook(one) === one) !== (withoutBook(other) === other) && titleKey(one) === titleKey(other);
+}
+/** Whether two titles, by their keys, have one number and nearly one name, as where one letter is written another way. */
+export function isSameChapter(one: string, other: string): boolean {
+  const [, unit] = /^第[\ue000-\uf8ff](.)/.exec(one) ?? [];
+  return unit !== undefined && one.slice(0, 3) === other.slice(0, 3) && one.length > 3 && isAlmost(one.slice(3), other.slice(3));
+}
 /** A preface or the like of one edition, as 文庫版後記. */
 const EDITION = /^\S{1,6}版(?=\S)/;
 /** One of several prefaces, as 序一. */

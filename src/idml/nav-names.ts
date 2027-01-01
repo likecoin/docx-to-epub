@@ -1,5 +1,5 @@
 import type { ReportItem } from "../types.js";
-import { CONTENTS, DASH, NAMES, PAGE_NUMBER, SPREAD, closedUp, isLabel, isLatinGap, isMatter, isNamedBeside, isNumber, nameAfterNumber, numberApart, notWide, withoutMarks, withSecondLine, signedEntry } from "./headings.js";
+import { CONTENTS, DASH, NAMES, PAGE_NUMBER, SPREAD, closedUp, isLabel, isLatinGap, isMatter, isNamedBeside, isNumber, nameAfterNumber, numberApart, notWide, withoutMarks, withSecondLine, signedEntry, isSameChapter, isSameTitle, titleKey } from "./headings.js";
 import { compareLetters, indexAfter, plainDigits } from "../text/letters.js";
 import { append } from "./lists.js";
 import { hanOf, lettersOf } from "./print.js";
@@ -66,7 +66,7 @@ const after = (text: string, count: number): string => text.slice(indexAfter(tex
 function isOf(entry: string, title: string): boolean {
   const [listed, own] = [coreOf(entry), coreOf(title)];
   if (!own || !listed) return false;
-  if (listed === own || lettersOf(entry) === lettersOf(title)) return true;
+  if (listed === own || isSameTitle(entry, title)) return true;
   const name = nameAfterNumber(entry) || entry;
   if (listed.startsWith(own)) return listed.length - own.length <= NAME && APART.test(after(name, own.length));
   const said = nameAfterNumber(title) || title;
@@ -283,6 +283,8 @@ export function navNames(book: IdmlBook, titles: { own: number[]; text: string }
     else if (isAlone && isPreface(name) && isPreface(title.text)) names.set(title.own[0]!, navName(name));
     // The number of a part, whoever else wrote the piece before, and the rest of an entry whose title has its name are no titles.
     else if (alike) tellOf(alike);
+    // Its number is written as the list has it, though a letter of its name is not.
+    else if (isAlone && nameAfterNumber(name) && nameAfterNumber(title.text) && isSameChapter(titleKey(name), titleKey(title.text))) names.set(title.own[0]!, navName(name.slice(0, -nameAfterNumber(name).length) + nameAfterNumber(title.text)));
     else if (folio === null || nameAfterNumber(name) || PART_NUMBER.test(name) || /^[／/]/.test(name) || (title && taken.has(title))) continue;
     else if (isAlone && hanOf(name) === hanOf(title.text) && withoutHan(name) === withoutHan(title.text)) continue;
     else if (isAlone) tellOf(title);

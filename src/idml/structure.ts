@@ -1,5 +1,5 @@
 import type { ReportItem } from "../types.js";
-import { isNamedBeside, isNumber, joinedTitle, nameAfterNumber, sortedLetters, signedEntry, withoutFolio } from "./headings.js";
+import { isNamedBeside, isNumber, joinedTitle, nameAfterNumber, sortedLetters, signedEntry, withNumberSign, withoutFolio } from "./headings.js";
 import { append, pagesOf } from "./lists.js";
 import { lettersOf } from "./print.js";
 import type { IdmlBook } from "./read.js";
@@ -17,6 +17,9 @@ export const titleText = ({ infos, gaps, counted }: Pick<IdmlBook, "infos" | "ga
 
 /** An entry whose number says no more, as 14 山谷, called what it is. */
 const withUnit = (entry: string): string => entry.replace(/^\s*([\d〇零一二三四五六七八九十百]+)[\s、.．:：]+/, "第 $1 章　");
+
+/** The number of its page before an entry that has a number of its own, as 025 第一章. */
+const LEADING = /^\s*[\d０-９]{1,3}\s+(?=第\s*[\d０-９〇零一二三四五六七八九十百]{1,5}\s*[章回講讲課课部篇卷輯辑])/;
 
 /** What marks and spaces part in a title, as its name and its author. */
 const partsOf = (text: string): string[] => text.split(/[\s\p{P}\p{S}]+/u).map(lettersOf).filter(Boolean);
@@ -49,7 +52,7 @@ export function unmatchedItems(book: Book, titles: number[][]): ReportItem[] {
   const missed = [...contents].sort((a, b) => a - b).flatMap((index) => infos[index]!.text.split("\n").flatMap((line) => {
     // The page numbers of several lines, as 164 170 177, name nothing.
     if (/^[\d０-９\s]+$/.test(line)) return [];
-    const entry = numbered(withoutFolio(line).trim());
+    const entry = numbered(withoutFolio(line).replace(LEADING, "").trim());
     const all = entry.number + entry.name;
     // Either may say more than the other, as who wrote it, and in another order.
     const alike = [entry.text, nameAfterNumber(entry.text)].flatMap((own) => (keys.get(sortedLetters(lettersOf(own))) ?? []).map((title) => ({ own, title })));
@@ -58,7 +61,7 @@ export function unmatchedItems(book: Book, titles: number[][]): ReportItem[] {
     const signed = signedEntry(entry.text);
     if (signed && firstWords.get(nameAfterNumber(signed.title) || signed.title)?.some((title) => isNamedBeside(book, title, signed.author))) return [];
     // One of its number that shares most of its letters is the same, written another way.
-    const other = alike.length ? { text: alike[0]!.title } : others.find(({ name, number }) => number === entry.number && [...entry.name].filter((letter) => name.includes(letter)).length * 2 >= entry.name.length);
+    const other = alike.length ? { text: alike[0]!.title } : others.find(({ name, number }) => withNumberSign(number) === withNumberSign(entry.number) && [...entry.name].filter((letter) => name.includes(letter)).length * 2 >= entry.name.length);
     return [{ number: pageIn(book, index), said: other ? `${excerpt(entry.text)}，正文是${excerpt(other.text)}` : excerpt(withUnit(entry.text)), isLost: !other }];
   }));
   const [lost, differing] = [missed.filter(({ isLost }) => isLost), missed.filter(({ isLost }) => !isLost)];

@@ -63,6 +63,7 @@ import { settleSignedTitles } from "./signed-titles.js";
 import { SMALL, usualOf, type Usual } from "./setting.js";
 import { PRIVATE, RARE, codeName } from "./signs.js";
 import { IdmlStyles } from "./styles.js";
+import { fillNumbers, partAuthors } from "./numbers-apart.js";
 import { folioOf, type Box, type Graphic, type Inline, type LayoutPage, type LeftOut, type StoryPara, type TextFrame, type TypedNote } from "./types.js";
 
 /** A paragraph of the text, in the order the book is read. */
@@ -124,6 +125,8 @@ export interface IdmlBook {
   typedNotes: TypedNote[];
   /** What each paragraph with several of these in it was parted into, for the check too. */
   partedNotes?: string[][];
+  /** The titles that a number was put into, as the file has them and as they are. */
+  filled?: [string, string][];
   /** The number each of these is typed with, by its id. */
   typedNumbers: Map<string, number | string>;
   /** What print calls the list each of these is in, by its id. */
@@ -439,6 +442,13 @@ export async function readIdml({ idml: data, pdf: source, files = [], onPage, si
   addMasterParts(paragraphs, leftOut, { print, layout, offset: match.offset, body: bodyLook(infosOf(paragraphs)).size });
   if (!isVertical) bringHalves(paragraphs, print, bodyLook(infosOf(paragraphs)).size);
   bringLabels(paragraphs, bodyLook(infosOf(paragraphs)).size ?? 10);
+  const filledTitles = fillNumbers(paragraphs, print);
+  for (const { number } of filledTitles) {
+    const next: BookPara | undefined = paragraphs[paragraphs.indexOf(number) + 1];
+    if (next && number.opensPage && next.page === number.page) next.opensPage = true;
+    takeOut(paragraphs, number);
+  }
+  partAuthors(paragraphs);
   for (const para of unprintedTwins(paragraphs, print, match.offset)) {
     takeOut(paragraphs, para);
     leave("hidden", [para], para.page);
@@ -541,7 +551,7 @@ export async function readIdml({ idml: data, pdf: source, files = [], onPage, si
   };
   signal?.throwIfAborted();
   const report = [...filePairItems(files), ...differ, ...fileEndItems(paragraphs, infos.map(({ headingLevel }) => headingLevel), files, numberOf), ...oversetItems(overset, numberOf), ...coveredItems(covered, numberOf), ...patternItems(patterns, patternLetters, numberOf), ...parted.report, ...unjoinedItems(paragraphs, infos, parted.unseen), ...missingLetters.report, ...blankLines.report, ...dashItems(unsureDashes, stories.notes, titleOver), ...headItems(unsureHeads, largeHeads, numberOf), ...paraItem(moved.map((at) => paragraphs[at]!), [], numberOf, { level: "yellow", code: "contents-order", message: `印刷目次有 ${moved.length} 項的次序和正文不同，EPUB 照正文的次序，請核對` }), ...paraItem(unsureSections.map((at) => paragraphs[at]!), [], numberOf, { level: "yellow", code: "sections-unsure", message: `有 ${unsureSections.length} 行只有數字，像節號，但次序中斷或只有一個，請核對。樣式是標題的仍作標題，其餘作普通一行` }), ...paraItem([...signedTitles].map((at) => paragraphs[at]!), [], numberOf, { level: "yellow", code: "titles-signed", message: `有 ${signedTitles.size} 行在一頁之首，下一行是署名，已當作章內的標題，但不列入目錄，請核對` }), ...paraItem(repeated.flatMap(({ own }) => own.slice(0, EXAMPLES)).map((at) => paragraphs[at]!), [], numberOf, { level: "yellow", code: "titles-inferred", message: `有 ${repeated.length} 組共 ${repeated.reduce((sum, { own }) => sum + own.length, 0)} 行重複用同一種樣式，像小標題，已當作章內的標題，請核對；不是標題的，可以整組改為正文` }), ...typed.report, ...fontItems, ...colourItems, ...numbered, ...words.report, ...adornItems(adorning.map((at) => paragraphs[at]!), numberOf), ...lines, ...linkItems(paragraphs, stories.notes, contents, (para, letters) => numberOfPara(para, (page) => print[nearestPage(print, letters, page + match.offset)]?.number ?? null)), ...privateItems(paragraphs.filter((_, index) => !contents.has(index)), [...stories.notes.values()].flat(), stories.unknownSigns, numberOf), ...contentsItems([...paged.unsure].flatMap((at) => (contents.has(at) ? [] : [paragraphs[at]!.page])), numberOf), ...missedItems(paged.missed.filter(({ targets }) => !targets.some(isTitled)), numberOf), ...sideItems(unsure.filter((page) => paragraphs.some((para, index) => para.page === page && !contents.has(index))), numberOf), ...marginItems(book, contents, numberOf), ...readItems(stories.unread, paragraphs, stories.notes, contents, numberOf), ...unseenItems(paragraphs, [...stories.notes.values()].flat(), gone, print, match.offset, numberOf), ...unsureSignItems(unsureSigns, paragraphs, [...stories.notes.values()].flat(), numberOf), ...compareWithPrint({ ...book, noteTitles: typed.titles }, imprintLines).filter(({ code }) => !differ.length || code !== "pages-unsure")];
-  return { data: idml, files, keptPages: pagesOf([...keptPages]), jacket: jacketTexts(jacket, layout, print.map(({ letters }) => letters)), ...book, typedNotes: typed.typedNotes, partedNotes: typed.parted, typedNumbers: typed.numbers, noteTitles: typed.titles, infos, contents, contentsLevel, listed: onList, named, joined, gaps, titleGroups: titleGroups(infos, paragraphs, joined, sections, signedTitles, repeated), sections, signedTitles, repeated, unproven, subtitled, possible, counted, parts: partsOf(infos, joined, sections), pictures, skipped, ...only, report };
+  return { data: idml, files, keptPages: pagesOf([...keptPages]), jacket: jacketTexts(jacket, layout, print.map(({ letters }) => letters)), ...book, typedNotes: typed.typedNotes, partedNotes: typed.parted, filled: filledTitles.map(({ from, to }) => [from, to]), typedNumbers: typed.numbers, noteTitles: typed.titles, infos, contents, contentsLevel, listed: onList, named, joined, gaps, titleGroups: titleGroups(infos, paragraphs, joined, sections, signedTitles, repeated), sections, signedTitles, repeated, unproven, subtitled, possible, counted, parts: partsOf(infos, joined, sections), pictures, skipped, ...only, report };
 }
 
 /** So many titles of a group are told of, as examples. */

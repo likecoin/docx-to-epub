@@ -23,6 +23,16 @@ describe("the names in the contents of an EPUB", () => {
   it("are so past the thousandth page, and keep a year that ends a title", () => {
     expect(named(["推薦序　998", "一、渡口　1024", "石塔 1998"], [["推薦序", "998"], ["渡口", "1024"], ["石塔 1998", "1030"]]).titles).toEqual(["推薦序", "一、渡口", "石塔 1998"]);
   });
+  it("write a number as the list does, also where one letter of the name is another", () => {
+    expect(named(["第一部 山谷的燈  3", "第二章 麥田的啟示  5"], [["第1部　山谷的燈", "3"], ["第2章　麥田的啓示", "5"]]).titles).toEqual(["第一部　山谷的燈", "第二章　麥田的啓示"]);
+    const part = named(["第一部 麥田的啟示  5"], [["第一部　麥田的啓示", "5"]]);
+    expect(part.titles).toEqual(["第一部　麥田的啓示"]);
+    expect(part.told["contents-wording"]).toContain("麥田的啓示");
+  });
+  it("have a preface without the book it is to, but tell it from that to another book", () => {
+    expect(named(["推薦序  4"], [["《山谷》推薦序", "4"]]).titles).toEqual(["推薦序"]);
+    expect(named(["《山谷》序  4", "《河流》序  9"], [["《山谷》序", "4"]]).told["contents-untitled"]).toContain("《河流》序");
+  });
   it("have nothing of a slash before the number of the page", () => {
     expect(named(["序　/5", "渡口　/ 12"], [["序", "5"], ["渡口", "12"]]).titles).toEqual(["序", "渡口"]);
   });
