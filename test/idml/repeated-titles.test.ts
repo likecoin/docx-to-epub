@@ -49,6 +49,15 @@ describe("lines set alike all through a book", () => {
     expect(titles((await make(pages("4", "9", "7"))).read)).toEqual([]);
   });
 
+  it("have a longer one among them where it has the number between the two around it, and the same word", async () => {
+    const LONG = "麵包與橄欖都要自己動手準備，天亮以前把木橋上的燈全部點起來";
+    const pages = (word: string, n: string): string[][] => ["一", "二", "三"].map((name, i) => [`#山谷${name}`, "", ...[1, 2, 3].flatMap((at) => [i === 1 && at === 2 ? `*${word}${n}　${LONG}` : `*規則${i * 3 + at}　渡口${name}${at}`, ""])]);
+    const long = async (word: string, n: string): Promise<string[]> => titles((await make(pages(word, n))).read).filter((one) => one.includes(LONG));
+    expect(await long("規則", "5")).toEqual([`2 規則5　${LONG}`]);
+    expect(await long("規則", "8")).toEqual([]);
+    expect(await long("約定", "5")).toEqual([]);
+  });
+
   it("are of one group alone, where some of those numbered are set otherwise in every chapter", async () => {
     const pages = ["一", "二", "三", "四", "五", "六"].map((name) => [`#山谷${name}`, "", `*1　渡口${name}`, "", `+2　漁網${name}`, "", `*3　燈塔${name}`, ""]);
     const { read } = await make(pages, { setAs: { ...SET, "+": { size: 11, attributes: `FontStyle="Bold"` } } });

@@ -1,6 +1,6 @@
 import { plainDigits } from "../text/letters.js";
 import type { ParaInfo } from "../types.js";
-import { DATE, bodyLook, type Level } from "./headings.js";
+import { DATE, TITLE_CHARS, bodyLook, type Level } from "./headings.js";
 import { append, mainOf, middleOf } from "./lists.js";
 import { hanOf, lettersOf, type PrintedPage } from "./print.js";
 import type { BookPara } from "./read.js";
@@ -30,6 +30,8 @@ const [KNOWN, ONE_LEVEL] = [3, 0.8];
 const ENDS = /[。，、；：,;:.…⋯]$/;
 /** A number and the name after it. */
 const NUMBERED = /^\s*([\d０-９]{1,2})(?:\s*[.．、]\s*|\s+)[「『《〈“\p{L}]/u;
+/** A word that titles are counted by, and the number after it, as 規則 21. */
+const COUNTED = /^\s*(\p{Script=Han}{1,4})\s*([\d０-９]{1,3})(?![\d０-９.．])/u;
 const COLON = /[：:]\s*$/;
 /** What begins a line of a list, or tells who is quoted. */
 const STARTS = /^(?:[—–―─]|[•·●○▪■◆◎※*＊✧])/;
@@ -103,10 +105,10 @@ export function settleRepeatedTitles(infos: ParaInfo[], paragraphs: BookPara[], 
   const lookOf = (at: number): string => [paragraphs[at]!.styleName, faces.get(at), paragraphs[at]!.bold].join("|");
   const keyOf = (at: number): string => [lookOf(at), paragraphs[at]!.size, paragraphs[at]!.align, paragraphs[at]!.look.left, paragraphs[at]!.look.colour].join("|");
 
-  const isLine = (at: number, text = textOf(paragraphs[at]!).trim()): boolean => {
+  const isLine = (at: number, text = textOf(paragraphs[at]!).trim(), most = MOST): boolean => {
     const para = paragraphs[at]!;
     if (at < from || para.isPicture || para.isCaption || para.isByline || para.isUnderTitle || para.isLabel || para.table !== null || para.look.mark !== null || para.align === "align-right" || isOut(at)) return false;
-    return [...text].length <= MOST && !text.includes("\n") && !ENDS.test(text) && !STARTS.test(text) && isPaired(text) && /\p{L}/u.test(text) && !DATE.test(text) && !DAY.test(text) && !PASSAGE.test(text) && !VERSE.test(text);
+    return [...text].length <= most && !text.includes("\n") && !ENDS.test(text) && !STARTS.test(text) && isPaired(text) && /\p{L}/u.test(text) && !DATE.test(text) && !DAY.test(text) && !PASSAGE.test(text) && !VERSE.test(text);
   };
   const looks = new Map<string, number[]>();
   const groups = new Map<string, number[]>();
@@ -180,12 +182,22 @@ export function settleRepeatedTitles(infos: ParaInfo[], paragraphs: BookPara[], 
     const { styleName } = paragraphs[own[0]!]!;
     return own.length === all.length && styleName !== "" && !styleName.includes("[") && styles.get(styleName)!.length === own.length && own.every(isLarger) && fontOfStyle(styleName) !== "" && bodyFont !== "" && fontOfStyle(styleName) !== bodyFont;
   };
+  const countOf = (at: number): { word: string; n: number } | null => {
+    const [, word, n] = COUNTED.exec(textOf(paragraphs[at]!)) ?? [];
+    return word && n ? { word, n: Number(plainDigits(n)) } : null;
+  };
+  /** Whether a line longer than the others has the number that is missing between the two around it, counted by the same word. */
+  const isCountedBetween = (at: number, own: number[]): boolean => {
+    const count = countOf(at);
+    const [before, after] = [own.filter((one) => one < at).at(-1), own.find((one) => one > at)].map((one) => (one === undefined ? null : countOf(one)));
+    return count !== null && before?.word === count.word && after?.word === count.word && before.n === count.n - 1 && after.n === count.n + 1 && isLine(at, undefined, TITLE_CHARS);
+  };
   const sets = [...groups.values()].flatMap((all) => {
     const own = all.filter((at) => !levelAt(at) && lines.has(at));
     const isOne = own.length >= OFTEN ? isSet(own, all, ROOM) : own.length >= SELDOM && isStyled(own, all) && isSet(own, all, ROOM_SELDOM);
     if (!isOne) return [];
     // A colon after some is no more than a slip.
-    const rest = own.length >= OFTEN ? all.filter((at) => !lines.has(at) && isLine(at, textOf(paragraphs[at]!).trim().replace(COLON, ""))) : [];
+    const rest = own.length >= OFTEN ? all.filter((at) => !lines.has(at) && (isLine(at, textOf(paragraphs[at]!).trim().replace(COLON, "")) || isCountedBetween(at, own))) : [];
     return [{ own: [...own, ...rest], missed: isCounted(own) ? missedBy(own) : [] }];
   });
   // A line is of one group alone, and first of that of its own look.
