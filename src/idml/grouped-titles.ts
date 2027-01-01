@@ -1,12 +1,11 @@
 import type { ParaInfo } from "../types.js";
 import { bodyLook, type Level } from "./headings.js";
-import { mainOf } from "./lists.js";
 import type { PossibleTitles } from "./possible.js";
 import { lettersOf } from "./print.js";
 import type { BookPara } from "./read.js";
 import type { RepeatedTitles } from "./repeated-titles.js";
 import { textOf } from "./stories.js";
-import { DEEPEST } from "./title-groups.js";
+import { DEEPEST, isBold } from "./title-groups.js";
 
 /** So many lines, in so many chapters, are no chance, nor is a style that so many titles have that are sure. */
 const [LINES, CHAPTERS, STYLED] = [10, 5, 3];
@@ -14,13 +13,6 @@ const [LINES, CHAPTERS, STYLED] = [10, 5, 3];
 const SAME = 0.05;
 /** What begins a part of a part, as a. or （1）. */
 const LISTED = /^\s*[（(]?(?:[a-z]|[ivx]{1,4}|\d{1,2})[)）.．、]\s*\S/i;
-
-/** Whether most of the letters are bold, by the paragraph or by its runs. */
-function isBold({ bold, inlines }: BookPara): boolean {
-  const letters = new Map<boolean, number>();
-  for (const one of inlines) if (one.kind === "text") letters.set(one.marks.bold, (letters.get(one.marks.bold) ?? 0) + one.text.trim().length);
-  return bold || mainOf(letters) === true;
-}
 
 /**
  * Makes titles of those that may be, where all there is to tell says so at once: many lines in a style that sure titles have too, all through the book,

@@ -69,6 +69,14 @@ export const fontOf = ({ inlines }: BookPara): string => {
   return mainOf(counts) ?? "";
 };
 
+/** Whether most of the letters are bold, by the paragraph or by its runs. */
+export function isBold({ bold, inlines }: BookPara): boolean {
+  if (bold) return true;
+  const letters = new Map<boolean, number>();
+  for (const one of inlines) if (one.kind === "text") letters.set(one.marks.bold, (letters.get(one.marks.bold) ?? 0) + one.text.trim().length);
+  return mainOf(letters) === true;
+}
+
 /** A box with fewer letters under its titles than this has only those. */
 const BOX_TEXT = 40;
 type Runs = { title: BookPara | null; own: BookPara[] }[];

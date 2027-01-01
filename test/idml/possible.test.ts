@@ -35,6 +35,12 @@ describe("lines that may be titles", () => {
     expect(listed([...names, ...names].map(kai))).toEqual([]);
     expect(listed(names.flatMap((name) => [kai(name), [TEXT] as Line, kai(TEXT), [TEXT] as Line]))).toEqual([]);
   });
+  it("are in bold letters, be it not the style that is bold, three times or more", () => {
+    const bold = (text: string): Line => [text, { styleName: "小題", inlines: [{ kind: "text", text, marks: { bold: true } }] } as unknown as Partial<BookPara>];
+    const names = ["過橋的人", "提燈", "船夫收網"];
+    expect(listed(names.flatMap((name) => [bold(name), [TEXT] as Line]))).toEqual([names]);
+    expect(listed(names.slice(1).flatMap((name) => [bold(name), [TEXT] as Line]))).toEqual([]);
+  });
   it("are none that say again the title of a chapter", () => {
     expect(listed([["1. 要點燈", { size: 16 }, 1], [TEXT], ["隨想", { size: 16 }, 1], [TEXT], ["1. 要點燈", { bold: true }]])).toEqual([]);
     expect(listed([["討論問題", { size: 12 }, 2], [TEXT], ["第二章", { size: 16 }, 1], [TEXT], ["討論問題", { bold: true }]])).toEqual([["討論問題"]]);

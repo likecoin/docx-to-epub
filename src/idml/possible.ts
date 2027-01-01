@@ -4,7 +4,7 @@ import { append, mainOf } from "./lists.js";
 import { lettersOf } from "./print.js";
 import type { BookPara } from "./read.js";
 import { textOf } from "./stories.js";
-import { fontOf } from "./title-groups.js";
+import { fontOf, isBold } from "./title-groups.js";
 
 /** Lines that may be titles, which nothing sure tells, set alike. */
 export interface PossibleTitles {
@@ -17,7 +17,7 @@ export interface PossibleTitles {
 const MOST = 20;
 /** One in larger letters may be this long where it has no more words than that, or titles have its style too. */
 const LONG = 90;
-/** So many lines in a font of their own may be titles, where nearly all that is set so are such lines. */
+/** So many lines in a font of their own, or in bold letters, may be titles, where nearly all that is set so are such lines. */
 const [ALIKE, SHARE] = [3, 0.8];
 /** Lines in the style of so many titles may be lesser ones, be they a sentence, up to this long. */
 const [DRESSED, LINE] = [3, 40];
@@ -60,7 +60,7 @@ const isNoTitle = (para: BookPara, text: string): boolean =>
 
 /** The lines of a book that may be titles nothing took for one, never to be made such unasked. `isOut` tells what is of no chapter or in a box, and `plain` has those only the name of their style calls titles. */
 export function possibleTitles(infos: ParaInfo[], paragraphs: BookPara[], isOut: (at: number) => boolean, plain: ReadonlySet<number> = new Set()): PossibleTitles[] {
-  const { size: body } = bodyLook(infos);
+  const { size: body, bold: bodyBold } = bodyLook(infos);
   // With no title at all, each such line of the book may be one.
   const from = infos.findIndex(({ headingLevel }) => headingLevel > 0);
   if (!body) return [];
@@ -69,11 +69,12 @@ export function possibleTitles(infos: ParaInfo[], paragraphs: BookPara[], isOut:
   const again = titlesAgain(infos);
   const looks = new Map<string, number[]>();
   const fonts = new Map(texts.map((at) => [at, fontOf(paragraphs[at]!)]));
+  const bolds = new Set(texts.filter((at) => isBold(paragraphs[at]!)));
   const letters = new Map<string, number>();
   for (const at of texts) if (!infos[at]!.headingLevel) letters.set(fonts.get(at)!, (letters.get(fonts.get(at)!) ?? 0) + textOf(paragraphs[at]!).length);
   const bodyFont = mainOf(letters);
-  const faceOf = (at: number): string => `${paragraphs[at]!.styleName}|${paragraphs[at]!.size}|${fonts.get(at)!}`;
-  /** The paragraphs in another font than the text, by how they are set, and the short lines among them that stand alone. */
+  const faceOf = (at: number): string => `${paragraphs[at]!.styleName}|${paragraphs[at]!.size}|${fonts.get(at)!}|${bolds.has(at)}`;
+  /** The paragraphs in another font than the text or bolder, by how they are set, and the short lines among them that stand alone. */
   const faces = new Map<string, number[]>();
   const alone = new Set<number>();
   const styled = new Map<string, number>();
@@ -81,7 +82,9 @@ export function possibleTitles(infos: ParaInfo[], paragraphs: BookPara[], isOut:
   for (const [i, at] of texts.entries()) {
     const para = paragraphs[at]!;
     const text = textOf(para).trim();
-    const isOther = !infos[at]!.headingLevel && fonts.get(at) !== bodyFont;
+    // Bold ones in a style that titles have too are for those below.
+    const isBolder = bodyBold !== "true" && bolds.has(at) && (styled.get(para.styleName) ?? 0) < DRESSED;
+    const isOther = !infos[at]!.headingLevel && (fonts.get(at) !== bodyFont || isBolder);
     if (isOther) append(faces, faceOf(at), at);
     if (infos[at]!.headingLevel) continue;
     // What was a title by its style is offered whatever it looks like, not to be lost unseen.
