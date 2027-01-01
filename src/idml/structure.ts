@@ -5,7 +5,7 @@ import { lettersOf } from "./print.js";
 import type { IdmlBook } from "./read.js";
 import { excerpt, numberOfPara, pageName, textOf } from "./stories.js";
 
-type Book = Pick<IdmlBook, "paragraphs" | "infos" | "contents" | "gaps" | "print" | "match">;
+type Book = Pick<IdmlBook, "paragraphs" | "infos" | "contents" | "gaps" | "print" | "match" | "counted">;
 
 export const pageIn = ({ paragraphs, print, match }: Pick<IdmlBook, "paragraphs" | "print" | "match">, index: number): number | null => numberOfPara(paragraphs[index]!, (page) => print[page + match.offset]?.number ?? null);
 export const told = (code: string, message: string, own: { number: number | null; said: string }[]): ReportItem[] => (own.length ? [{
@@ -13,7 +13,7 @@ export const told = (code: string, message: string, own: { number: number | null
 }] : []);
 
 /** The words of a title of one or more lines. */
-export const titleText = ({ infos, gaps }: Pick<IdmlBook, "infos" | "gaps">, own: number[]): string => joinedTitle(own.map((at) => ({ text: infos[at]!.text, gap: gaps.get(at) })));
+export const titleText = ({ infos, gaps, counted }: Pick<IdmlBook, "infos" | "gaps" | "counted">, own: number[]): string => joinedTitle(own.map((at) => ({ text: infos[at]!.text, gap: gaps.get(at), isFirst: counted?.numbers.has(at) })));
 
 /** An entry whose number says no more, as 14 山谷, called what it is. */
 const withUnit = (entry: string): string => entry.replace(/^\s*([\d〇零一二三四五六七八九十百]+)[\s、.．:：]+/, "第 $1 章　");

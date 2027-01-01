@@ -122,6 +122,27 @@ describe("build report", () => {
     );
   });
 
+  it("keeps a cover as it was given where making it smaller only takes more room", async () => {
+    const larger = new Uint8Array([...JPEG_STUB, ...new Uint8Array(50)]);
+    const stored = async (width: number, height: number) => {
+      const images = stub({ size: async () => ({ width, height }), toSrgbJpeg: async (data) => ({ data, changed: false }), fit: async () => ({ data: larger, mediaType: "image/jpeg" }) });
+      const zip = await JSZip.loadAsync((await run(doc([h1("第一章"), { runs: "正文。" }]), { images })).epub);
+      return (await zip.file("OEBPS/Images/cover.jpg")!.async("uint8array")).length;
+    };
+    expect(await stored(1700, 2000)).toBeLessThan(larger.length);
+    // Stores take none of so many pixels.
+    expect(await stored(2000, 3000)).toBe(larger.length);
+  });
+
+  it("stores no cover that only a note of its camera turns upright", async () => {
+    const note = [0x45, 0x78, 0x69, 0x66, 0, 0, 0x4d, 0x4d, 0, 42, 0, 0, 0, 8, 0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, 0, 0, 0, 0];
+    const turned = new Uint8Array([0xff, 0xd8, 0xff, 0xe1, 0, note.length + 2, ...note, 0xff, 0xda]);
+    const upright = new Uint8Array([...JPEG_STUB, ...new Uint8Array(100)]);
+    const images = stub({ size: async () => ({ width: 1700, height: 2000 }), fit: async () => ({ data: upright, mediaType: "image/jpeg" }) });
+    const zip = await JSZip.loadAsync((await run(doc([h1("第一章"), { runs: "正文。" }]), { cover: { data: turned, mediaType: "image/jpeg" }, images })).epub);
+    expect((await zip.file("OEBPS/Images/cover.jpg")!.async("uint8array")).length).toBe(upright.length);
+  });
+
   it("stores a cover of another type as a jpeg", async () => {
     const result = await run(doc([h1("第一章"), { runs: "正文。" }]), {
       cover: { data: PNG_STUB, mediaType: "image/png" },

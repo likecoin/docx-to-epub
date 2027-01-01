@@ -3,7 +3,7 @@ import { around, overlap, type Layout } from "./layout.js";
 import { lettersOf, reachIn, type PrintedPage } from "./print.js";
 import type { BookPara } from "./read.js";
 import { textOf } from "./stories.js";
-import { byReading } from "./order.js";
+import { byReading, byRow } from "./order.js";
 import type { Box, Graphic } from "./types.js";
 
 /** Where the text of a book is printed. */
@@ -158,6 +158,21 @@ function goesOn(para: BookPara, page: number, { print, offset }: Printed): boole
   return reachIn(print, place, para) < text.length && !print[place.page]!.letters.includes(text.slice(-LAST), place.at);
 }
 
+/** So many pictures at the least show that the numbers of their files are their order. */
+const NUMBERED = 3;
+
+/** The pages whose pictures are numbered from the left in rows by the names of their files, as the scans of a letter are: one name for all, with 1, 2, 3 and so on after it, the first of them maybe without. */
+function pagesFromLeft(pictures: Iterable<Graphic>): Set<number> {
+  const byPage = new Map<number, Graphic[]>();
+  for (const one of pictures) append(byPage, one.page, one);
+  return new Set([...byPage].flatMap(([page, own]) => {
+    const names = own.map(({ file }) => /^(.*?\p{L}.*?)[\s_-]*(\d{1,2})?(?:\.\w+)?$/u.exec(file ?? ""));
+    if (own.length < NUMBERED || names.some((name) => name?.[1] !== names[0]?.[1] || !name)) return [];
+    const numbers = new Map(own.map((one, i) => [one, Number(names[i]![2] ?? 1)]));
+    return [...own].sort((a, b) => byRow(a.box, b.box, false)).every((one, i) => numbers.get(one) === i + 1) ? [page] : [];
+  }));
+}
+
 /** A picture, or several with one caption, and that caption. */
 interface Unit {
   own: BookPara[];
@@ -169,6 +184,8 @@ const idIn = ({ inlines }: BookPara): string | undefined => inlines.flatMap((one
 
 /** Puts each picture between the paragraphs that print has it between, whatever paragraph it is anchored in, with its caption. */
 export function settlePictures(paragraphs: BookPara[], pictures: ReadonlyMap<string, Graphic>, pictureOf: (graphic: Graphic) => BookPara, printed: Printed): BookPara[] {
+  const fromLeft = pagesFromLeft(pictures.values());
+  const inRows = (a: Pick<Unit, "page" | "box">, b: Pick<Unit, "page" | "box">): number => byRow(a.box, b.box, printed.isVertical && !fromLeft.has(a.page));
   const units: Unit[] = [];
   let open: BookPara[] = [];
   const close = (): void => {
@@ -222,10 +239,10 @@ export function settlePictures(paragraphs: BookPara[], pictures: ReadonlyMap<str
       if (isAlone && para.inlines.every((one) => one.kind === "break" || one.kind === "gap" || (one.kind === "text" && !one.text.trim()))) out = rest;
     }
   }
-  for (const unit of units.sort((a, b) => a.page - b.page || byReading(a.box, b.box, printed.isVertical))) {
+  for (const unit of units.sort((a, b) => a.page - b.page || inRows(a, b))) {
     let at = slotOf(unit.box, unit.page, out, printed) ?? stays(unit);
     // Of several in one place, the first is read first, and those of the pages before it are.
-    const isAhead = (other: Pick<Unit, "page" | "box"> | undefined): boolean => !!other && (other.page < unit.page || (other.page === unit.page && byReading(other.box, unit.box, printed.isVertical) <= 0));
+    const isAhead = (other: Pick<Unit, "page" | "box"> | undefined): boolean => !!other && (other.page < unit.page || (other.page === unit.page && inRows(other, unit) <= 0));
     while (out[at] && isAhead(boxes.get(out[at]!))) at += 1;
     out.splice(at, 0, ...unit.own);
     for (const para of unit.own) boxes.set(para, unit);

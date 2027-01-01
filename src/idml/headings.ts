@@ -211,11 +211,11 @@ const entriesIn = (line: string): string[] => line.split(/(?<=[）)])\s+(?=[^\s�
 const BULLET = /^[•·‧●○◆◇■□▪▶►※*＊-]/;
 
 /** The paragraphs that may be titles, for someone to look over: a title set in two is one, and the printed contents go. */
-export function titleInfos({ infos, contents, joined, gaps }: Pick<Titles, "contents" | "joined" | "gaps"> & { infos: ParaInfo[] }): ParaInfo[] {
+export function titleInfos({ infos, contents, joined, gaps, counted }: Pick<Titles, "contents" | "joined" | "gaps"> & { infos: ParaInfo[]; counted?: { numbers: ReadonlySet<number> } }): ParaInfo[] {
   const seconds = new Set(joined.values());
   return infos.flatMap((info) => {
     if (contents.has(info.index) || seconds.has(info.index)) return [];
-    const own = chainFrom(joined, info.index).map((index) => ({ text: infos[index]!.text.trim(), gap: gaps.get(index) })).filter((one) => withoutSigns(one.text));
+    const own = chainFrom(joined, info.index).map((index) => ({ text: infos[index]!.text.trim(), gap: gaps.get(index), isFirst: counted?.numbers.has(index) })).filter((one) => withoutSigns(one.text));
     const text = own.length < 2 ? info.text : joinedTitle(own);
     return [{ ...info, text: info.headingLevel ? titleWords(text) : text }];
   });
@@ -942,6 +942,9 @@ function outOfOrder(titles: { at: number; listed: number }[]): number[] {
 /** The other name of a title set on two lines, as ／德國 beside Germany. */
 export const SECOND_NAME = /^\s*[／/]/;
 
+/** A quotation that goes on over its line, or a whole sentence with whoever said it, as 「風起了。」——林溪, is no title, unlike one that begins with a word in quotes. */
+export const isQuotation = (text: string): boolean => /^\s*[「『“](?:[^」』”]*|.*[。.][」』”]\s*[—―─–]{1,2}\s*\S.*)$/su.test(text);
+
 /** What a subtitle follows in a title of one line. */
 export const DASH = "——";
 /** What print may set between the two in its contents. */
@@ -1007,6 +1010,6 @@ export function gapAfter(title: string, part: string): string {
   return isLatinGap(title, part) ? (/\p{Script=Latin}-$/u.test(title) ? "" : " ") : titleGap(part);
 }
 
-/** The words of a title set in several paragraphs, as the book has them. */
-export const joinedTitle = (parts: { text: string; gap?: string }[]): string =>
-  [...parts].sort((a, b) => Number(SECOND_NAME.test(a.text)) - Number(SECOND_NAME.test(b.text))).reduce((title, { text, gap }) => (title ? title + (gap ?? gapAfter(title, text)) : "") + text, "");
+/** The words of a title set in several paragraphs, as the book has them, but for the number of a chapter, which `isFirst` wherever print has it. */
+export const joinedTitle = (parts: { text: string; gap?: string; isFirst?: boolean }[]): string =>
+  [...parts].sort((a, b) => Number(!!b.isFirst) - Number(!!a.isFirst) || Number(SECOND_NAME.test(a.text)) - Number(SECOND_NAME.test(b.text))).reduce((title, { text, gap }) => (title ? title + (gap ?? gapAfter(title, text)) : "") + text, "");

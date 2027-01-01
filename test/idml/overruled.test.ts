@@ -39,6 +39,15 @@ describe("what a model leaves out", () => {
     expect((await keptOn([page(2, half("x1")), page(3, { ...half("x0"), graphics: ["other"] })], [], plain, { 2: ["P1"] })).ids).toEqual([]);
   });
 
+  it("is kept on both pages where what is kept of one half is only what is drawn up to the fold, which stands for all of it", async () => {
+    const half = (cutAt: "x0" | "x1"): Own => ({ id: "P1", box: box(0, 0, 400, 500), isCut: true, cutAt, graphics: ["map"] });
+    const upTo = (x0: number, x1: number): Own => ({ id: "P2", box: box(x0, 80, x1, 420) });
+    const made = (right: Own) => keptOn([page(2, half("x1"), upTo(200, 400)), page(3, half("x0"), right)], [], plain, { 3: ["P2"] });
+    expect((await made(upTo(0, 200))).ids).toEqual(["2|P1"]);
+    // One that stands on the half by itself is another picture.
+    expect((await made(upTo(100, 300))).ids).toEqual([]);
+  });
+
   it("is kept with the caption that is nearest to it, but not one too small for a picture", async () => {
     const caption: Own = { id: "T1", kind: "text", text: "圖1　木橋", paragraphs: [0], box: box(100, 305, 200, 317) };
     const near: Own = { id: "P1", box: box(60, 160, 260, 300) };

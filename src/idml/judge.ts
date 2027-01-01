@@ -58,7 +58,7 @@ function apart(candidates: PageCandidates["candidates"]): string[][] {
 const AT_SIDE = 2;
 
 /** The picture over the binding that what is drawn up to there is but a part of, saying nothing else, as only the InDesign file tells that it goes on. */
-function cutWhole({ trim, candidates }: PageCandidates, { box, text, graphics, isCut }: PageCandidates["candidates"][number]): PageCandidates["candidates"][number] | undefined {
+export function cutWhole({ trim, candidates }: PageCandidates, { box, text, graphics, isCut }: PageCandidates["candidates"][number]): PageCandidates["candidates"][number] | undefined {
   if (isCut || graphics?.length) return undefined;
   return candidates.find((one) => one.cutAt && one.kind !== "text" && one.graphics?.length && one.text === text && overlap(one.box, box) >= WITHIN * areaOf(box)
     && [one.box, box].every((own) => Math.abs(own[one.cutAt!] - trim[one.cutAt!]) <= AT_SIDE));

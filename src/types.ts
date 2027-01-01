@@ -394,6 +394,8 @@ export interface ImageProcessor {
    * Without it, cropped pictures are output whole and reported.
    */
   crop?(data: Uint8Array, crop: ImageCrop): Promise<Uint8Array>;
+  /** The pixels of a picture as displayed, on white and scaled down to fit the box. Without it, nothing is told from what a cover looks like. */
+  pixels?(data: Uint8Array, box: ImageBox): Promise<{ data: Uint8ClampedArray; width: number; height: number }>;
   /** `changed` when the input was not already an sRGB or grey JPEG, and so was re-encoded. */
   toSrgbJpeg(data: Uint8Array): Promise<{ data: Uint8Array; changed: boolean }>;
 }

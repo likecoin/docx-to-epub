@@ -54,12 +54,21 @@ const MARK = 24;
 /** What takes more of its page than this lies under the rest. */
 const GROUND = 0.6;
 /** Shapes that fill less than this of what they span stand around something. */
-const HOLLOW = 0.3;
+export const HOLLOW = 0.3;
 /** Plain boxes and lines make a picture only by their number, as a code to scan does. */
 const PLAIN = 10;
 
 export const sizeOf = (box: Box): string => `${Math.round(box.x1 - box.x0)}×${Math.round(box.y1 - box.y0)}`;
-const placeOf = (box: Box): string => `${sizeOf(box)}@${Math.round(box.x0)},${Math.round(box.y0)}`;
+export const placeOf = (box: Box): string => `${sizeOf(box)}@${Math.round(box.x0)},${Math.round(box.y0)}`;
+/** The name that one goes by already, as the same thing is off by a hair from page to page, or its own: the first there of those no number of which is off by more than one. */
+export function nameIn(names: Map<string, unknown>, name: string): string {
+  if (names.has(name)) return name;
+  const near = name.split(/(-?\d+)/).reduce<string[]>((all, part, i) => all.flatMap((before) => (i % 2 ? [-1, 0, 1].map((by) => `${before}${Number(part) + by}`) : [before + part])), [""]).filter((one) => names.has(one));
+  if (near.length < 2) return near[0] ?? name;
+  const known = new Set(near);
+  for (const one of names.keys()) if (known.has(one)) return one;
+  return name;
+}
 const isThin = (box: Box): boolean => Math.min(box.x1 - box.x0, box.y1 - box.y0) <= BLEED;
 
 /** Sets apart those in each list, which are of one size, that are not the same. */

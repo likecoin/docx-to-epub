@@ -12,9 +12,9 @@ import { isLetteringAt } from "./lettering.js";
 import { originsOf, type Origin } from "./origins.js";
 import { PROBE_MIN, hiddenIn, lettersOf, ownersOf, printedPage } from "./print.js";
 import { CUT, wordsOn } from "./openers.js";
-import { asOne, lappedIn, photographIn } from "./lapped.js";
+import { asOne, lappedIn, photographIn, unframed } from "./lapped.js";
 import { overruled as overrule } from "./overruled.js";
-import { ARROWS, byReading } from "./order.js";
+import { ARROWS, byReading, byRow } from "./order.js";
 import { shownImages } from "./pictures.js";
 import { slotOf } from "./picture-places.js";
 import type { BookPara, IdmlBook } from "./read.js";
@@ -630,7 +630,8 @@ export async function cutPlates(book: IdmlBook, pdf: PdfSource, processor: Image
     const cutOutOf = async (one: Judged, beside: number, isAsPrinted = false): Promise<Why | null> => {
       const found = await readyOf(one, beside, isAsPrinted);
       if (typeof found === "string") return found;
-      const { box, words, caption: under, without } = found;
+      const { words, caption: under, without } = found;
+      const box = (one.kind === "photo" || one.kind === "plate") && !words.length && one !== onTint?.one && one.parts.every((id) => byId.get(id)!.kind === "picture") ? unframed(found.box, (drawings?.images ?? []).map((image) => clipped(fromPdf(image, view), page.trim)), [...papersOn, ...(drawings?.rules ?? []).map((rule) => fromPdf(rule, view))].filter((own) => areaOf(own) < areaOf(found.box))) : found.box;
       const { data, low: size, isCode, code, isTurned } = await cut(number, box, without, one === onTint?.one ? "page" : words.length ? "labelled" : "picture");
       if (!data) return "blank";
       const coarse = one === onTint?.one ? onTint.low : size;
@@ -873,7 +874,7 @@ export function placeOf({ page, box, isFull }: Plate, order: number[][], { parag
   };
   const isBefore = (para: BookPara): boolean => {
     const own = boxOf(para);
-    return !!own && byReading(own, box, isVertical) < 0;
+    return !!own && (para.isPicture ? byRow : byReading)(own, box, isVertical) < 0;
   };
   let at = slot ?? next;
   if (slot === null) for (let i = next; i < end; i += 1) if (!all[i]!.isPlaced || isBefore(all[i]!)) at = i + 1;
@@ -881,7 +882,10 @@ export function placeOf({ page, box, isFull }: Plate, order: number[][], { parag
   while (at < end && all[at]!.isPicture && isBefore(all[at]!)) at += 1;
   // A picture before it keeps its caption.
   while (at > next && at < end && paragraphs[order[at]![0]!]!.isCaption) at += 1;
+  // One over a title that goes on from the text of the page before is of that text, as both are in one frame.
+  const [opening, last] = [paragraphs[order[next]![0]!]!, next > 0 ? paragraphs[order[next - 1]!.at(-1)!]! : undefined];
+  const goesOn = !opening.opensPage && last?.story === opening.story && last.page === page - 1;
   // The mark of a publisher stays within the imprint, and what stands over a title that opens its page is of its chapter.
   const isInImprint = order.slice(next, end).every(([index]) => imprint.has(index!));
-  return Math.max(at, isInImprint ? next + 1 : title === 0 ? afterTitle : next);
+  return Math.max(at, isInImprint ? next + 1 : title === 0 && !(goesOn && slot === next) ? afterTitle : next);
 }

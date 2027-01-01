@@ -1,5 +1,5 @@
 import type { ParaInfo } from "../types.js";
-import { DATE, bodyLook, nameAfterNumber } from "./headings.js";
+import { DATE, bodyLook, isQuotation, nameAfterNumber } from "./headings.js";
 import { append, mainOf } from "./lists.js";
 import { lettersOf } from "./print.js";
 import type { BookPara } from "./read.js";
@@ -69,7 +69,7 @@ export function possibleTitles(infos: ParaInfo[], paragraphs: BookPara[], isOut:
     if (infos[at]!.headingLevel) continue;
     // What was a title by its style is offered whatever it looks like, not to be lost unseen.
     const isPlain = plain.has(at);
-    if (!isPlain && (para.isCaption || para.isByline || para.isUnderTitle || para.table !== null || para.look.mark !== null || para.align === "align-right")) continue;
+    if (!isPlain && (isQuotation(text) || para.isCaption || para.isByline || para.isUnderTitle || para.table !== null || para.look.mark !== null || para.align === "align-right")) continue;
     if (!isPlain && ([...text].length > MOST || text.includes("\n") || ENDS.test(text) || STARTS.test(text) || DATE.test(text) || !/\p{L}/u.test(text))) continue;
     const besides = [texts[i - 1], texts[i + 1]].filter((one) => one !== undefined);
     const isTitleLike = isPlain || (para.bold && besides.every((one) => !paragraphs[one]!.bold)) || (para.size ?? 0) >= LARGER * body || CALLED.test(text);

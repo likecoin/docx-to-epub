@@ -868,6 +868,22 @@ describe("a chosen picture", () => {
     expect(place()).toBe(5);
   });
 
+  it("goes before a title that it stands over, where that goes on from the text of the page before, and else after it", async () => {
+    const { book } = await make({ images: [LARGE], reply: () => null });
+    const at = book.paragraphs.findIndex(({ page }) => page === 1);
+    const plate = { image: {} as never, page: 1, box: { x0: 100, y0: 0, x1: 300, y1: 40 }, isFull: false, caption: [], words: [] };
+    const place = (): number => placeOf(plate, book.paragraphs.map((_, i) => [i]), book, ([index]) => index === at, new Set());
+    const [before, title] = [book.paragraphs[at - 1]!, book.paragraphs[at]!];
+    title.opensPage = false;
+    expect(before.story).toBe(title.story);
+    expect(place()).toBe(at);
+    title.opensPage = true;
+    expect(place()).toBe(at + 1);
+    Object.assign(title, { opensPage: false });
+    before.story = "other";
+    expect(place()).toBe(at + 1);
+  });
+
   it("is cut out without what a reply counts to it from beside the running head", async () => {
     const texts: [number, number, string][] = [[44, 300, "圖例"], [30, 240, "鐘聲集"]];
     const made = await make({ stories: { key: para("圖例") }, items: [{ page: 1, box: [40, 285, 68, 305], story: "key" }], texts, images: [[72, 200, 300, 400]], reply: labelled("diagram", "圖例") });
@@ -1166,7 +1182,7 @@ describe("a chosen picture", () => {
     it("goes with the first title of the book too", async () => {
       const { files } = await build([{ lines: [[300, "木橋鎮"], [340, "第一章"], [380, LINES[1]!]], images: [[100, 80, 300, 250]] }, { lines: [[80, "第二章"], [110, LINES[0]!]] }], [1, 3]);
       const own = files.find((html) => html.includes("<h1") && html.includes("第一章"))!;
-      expect(own).toMatch(/<img.*木橋鎮/s);
+      expect(own).toMatch(/木橋鎮.*<h1.*<img/s);
       expect(files).toHaveLength(2);
     });
 

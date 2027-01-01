@@ -45,6 +45,13 @@ export async function nodeImageProcessor(): Promise<ImageProcessor> {
         return new Uint8Array(await jpeg.toBuffer());
       }),
 
+    pixels: (data, { maxWidth: width, maxHeight: height }) =>
+      decoding(async () => {
+        const image = open(data).rotate().flatten({ background: "#ffffff" }).resize({ width, height, fit: "inside", withoutEnlargement: true });
+        const { data: own, info } = await image.toColourspace("srgb").ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+        return { data: new Uint8ClampedArray(own), width: info.width, height: info.height };
+      }),
+
     crop: (data, crop) =>
       decoding(async () => {
         const box = cropBox(await size(data), crop);

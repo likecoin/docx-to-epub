@@ -101,7 +101,13 @@ const isThickened = (properties: Properties): boolean => {
   return !!stroke && fill !== NO_COLOUR && (stroke === fill || stroke === "Text Color") && Number(properties.get("StrokeWeight") ?? 1) >= THICKENED * (sizeOf(properties) ?? SIZE);
 };
 
-export const isBold = (properties: Properties): boolean => isThickened(properties) || BOLD.test(properties.get("FontStyle") ?? "") || BOLD_FAMILY.test(properties.get("AppliedFont") ?? "");
+/** The weight that 仿宋, thin in all of them, has for text. */
+const FANGSONG_TEXT = /^W6$/i;
+const hasBoldStyle = (properties: Properties): boolean => {
+  const style = properties.get("FontStyle") ?? "";
+  return BOLD.test(style) && !(FANGSONG_TEXT.test(style) && FANGSONG.test(properties.get("AppliedFont") ?? ""));
+};
+export const isBold = (properties: Properties): boolean => isThickened(properties) || hasBoldStyle(properties) || BOLD_FAMILY.test(properties.get("AppliedFont") ?? "");
 /** Also for letters that are leant over, by any way or by that which is for Chinese ones. */
 const isItalic = (properties: Properties): boolean => ITALIC.test(properties.get("FontStyle") ?? "") || ["Skew", "ShataiMagnification"].some((name) => Number(properties.get(name) ?? 0) !== 0);
 

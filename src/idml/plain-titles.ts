@@ -1,6 +1,7 @@
 import { isNumberedTitle } from "../rules/chapter-numbers.js";
 import type { ParaInfo } from "../types.js";
-import { bodyLook, isMatter, isNumber, isTitleStyle } from "./headings.js";
+import { lookAt } from "./broken-titles.js";
+import { bodyLook, isMatter, isNumber, isQuotation, isTitleStyle } from "./headings.js";
 import { mainOf } from "./lists.js";
 import type { BookPara } from "./read.js";
 import { textOf } from "./stories.js";
@@ -30,6 +31,24 @@ export function plainness(infos: ParaInfo[], paragraphs: BookPara[]): (at: numbe
   const usual = mainOf(letters);
   const hasRoom = (at: number): boolean => paragraphs[at]!.blanks > 0 || paragraphs[at]!.look.before > NO_ROOM || (paragraphs[at - 1]?.look.after ?? 0) > NO_ROOM;
   return (at) => body > 0 && isSameSize(at) && settingOf(paragraphs[at]!) === usual && !hasRoom(at);
+}
+
+/** The end of a name in quotes that began on the line before. */
+const CLOSING = /^[^「『“」』”]*[」』”]\s*$/;
+
+/** Makes text of a quotation with its source that was taken for a title, as an epigraph is set as large. Set on `infos`; gives those that the name of their style calls titles. */
+export function dropQuotations(infos: ParaInfo[], listed: ReadonlySet<number>, joined: ReadonlyMap<number, number>, loose: Map<number, unknown>): Set<number> {
+  const inJoined = new Set([...joined].flat());
+  const maybe = new Set<number>();
+  /** Whether the line after is the rest of a title in quotes on two lines. */
+  const goesOn = (at: number): boolean => !!infos[at + 1]?.headingLevel && lookAt({ infos }, at) === lookAt({ infos }, at + 1) && CLOSING.test(infos[at + 1]!.text) && !SENTENCE.test(infos[at + 1]!.text);
+  for (const info of infos) {
+    if (!info.headingLevel || listed.has(info.index) || inJoined.has(info.index) || !isQuotation(info.text) || goesOn(info.index)) continue;
+    info.headingLevel = 0;
+    loose.delete(info.index);
+    if (isTitleStyle(info.styleName)) maybe.add(info.index);
+  }
+  return maybe;
 }
 
 /**

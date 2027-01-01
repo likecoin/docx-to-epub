@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PictureNames, finishPictures } from "../../src/idml/figures.js";
+import { PARTED, PictureNames, finishPictures, pairCaptions } from "../../src/idml/figures.js";
 
 const image = (n: number): string => `<p class="align-center"><img class="fit" src="../Images/image_00${n}.jpg" alt=""/></p>`;
 const caption = (text: string): string => `<p class="caption">${text}</p>`;
@@ -22,6 +22,29 @@ describe("a picture with a caption", () => {
     // A credit is no place.
     expect(alts(figure(image(1), image(2), caption("圖 1　木橋和榕樹"), caption("攝影｜林溪")))).toEqual(Array(2).fill("圖 1　木橋和榕樹 攝影｜林溪"));
     for (const sign of ["图", "図", "照片"]) expect(alts(figure(image(1), image(2), caption(`${sign} 1　木桥`), caption(`${sign} 2　榕树`)))).toEqual([`${sign} 1　木桥`, `${sign} 2　榕树`]);
+  });
+});
+
+describe("a caption that says which picture each of its lines is of", () => {
+  const paired = (...parts: string[]): string[] => {
+    const page = { parts };
+    pairCaptions([page]);
+    return page.parts;
+  };
+  const [before, right, up, down] = ["前頁｜木橋", "右頁｜榕樹", "上｜渡口", "下｜田野"].map(caption) as [string, string, string, string];
+  const credit = caption("Photo credit: 林溪");
+
+  it("has each after its own, be that on the page before", () => {
+    expect(paired("<p>文</p>", image(1), PARTED, image(2), image(3), image(4), before, right, up, down))
+      .toEqual(["<p>文</p>", image(1), before, image(2), right, image(3), up, image(4), down]);
+    // Nothing tells that one before is meant.
+    const parts = [image(1), PARTED, image(2), image(3), up, down, caption("左｜山徑")];
+    expect(paired(...parts)).toEqual(parts);
+  });
+
+  it("has one credit after all of them by itself, and that of one with it", () => {
+    expect(paired(image(1), image(2), up, down, credit)).toEqual([image(1), up, image(2), down, PARTED, credit]);
+    expect(paired(image(1), image(2), up, credit, down, credit)).toEqual([image(1), up, credit, image(2), down, credit]);
   });
 });
 

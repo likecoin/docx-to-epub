@@ -1,4 +1,4 @@
-import { areaOf, around, overlap } from "./layout.js";
+import { areaOf, around, clipped, grown, overlap } from "./layout.js";
 import { isSame, type Judged } from "./judge.js";
 import type { Box } from "./types.js";
 
@@ -11,6 +11,26 @@ const WITHIN = 0.8;
 export function photographIn(box: Box, images: Box[]): Box {
   const own = images.filter((one) => overlap(one, box) >= WITHIN * areaOf(one));
   return own.length ? own.reduce(around) : box;
+}
+
+/** A photograph that print lays on a ground is cut this far within its edge, in points, where the two run into each other. */
+const EDGE = 0.3;
+/** One that takes less than this of its frame is but a part of what is there. */
+const IN_FRAME = 0.3;
+/** What lies under so much of it may be its shadow. */
+const SHADOW = 0.8;
+
+/** A photograph without the ground that shows between it and its frame, or the frame where anything is drawn in between. */
+export function unframed(frame: Box, images: Box[], drawn: Box[]): Box {
+  const own = images.filter((one) => areaOf(one) > 0 && overlap(one, grown(frame, 1)) >= 0.99 * areaOf(one));
+  if (!own.length) return frame;
+  const edge = clipped(own.reduce(around), frame);
+  // One that fills its frame has nothing around it to be rid of.
+  if (areaOf(edge) >= 0.999 * areaOf(frame)) return frame;
+  // A shadow is as the photograph, but to one side of it, where a line around it takes in all of it.
+  const isShadow = (one: Box): boolean => overlap(one, edge) >= SHADOW * areaOf(edge) && overlap(one, edge) < 0.9999 * areaOf(edge);
+  if (areaOf(edge) < IN_FRAME * areaOf(frame) || drawn.some((one) => overlap(grown(one, 0.1), frame) > 0 && overlap(one, edge) < areaOf(one) && !isShadow(one))) return frame;
+  return grown(edge, -EDGE);
 }
 
 /** The groups of photographs that print lays over each other, each over or under some other of its group; one that is all within another is no such. */

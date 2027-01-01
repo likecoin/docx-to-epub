@@ -2,7 +2,7 @@ import type { PdfSource, Raster } from "../tables/pdf.js";
 import { parsePictureResponse, type PictureJudgement } from "../rules/pictures.js";
 import { OFTEN, type Candidate, type PageCandidates } from "./candidates.js";
 import { cropped, scaled } from "./capture.js";
-import { isSame } from "./judge.js";
+import { cutWhole, isSame } from "./judge.js";
 import { gapOf, areaOf, overlap } from "./layout.js";
 import { legendsIn } from "./legends.js";
 import { PAPER } from "./page-grounds.js";
@@ -158,14 +158,19 @@ export async function overruled(book: IdmlBook, pdf: PdfSource, judged: JudgedPa
     }
   }
 
+  /** Whether a half is among the parts of a picture, or one that stands for all of it is. */
+  function isChosen(page: PageCandidates, parts: string[], half: Candidate): boolean {
+    return parts.includes(half.id) || parts.some((id) => cutWhole(page, page.candidates.find((one) => one.id === id)!) === half);
+  }
+
   /** What is kept on one page of a spread is kept on the other. */
   function keepHalves({ page, reply }: Said): void {
     for (const { parts, kind } of [...reply.pictures]) for (const half of page.candidates) {
-      if (kind === "table" || !half.isCut || !half.graphics?.length || !parts.includes(half.id)) continue;
+      if (kind === "table" || !half.isCut || !half.graphics?.length || !isChosen(page, parts, half)) continue;
       for (const other of said) {
         if (other.page === page) continue;
         const rest = other.page.candidates.find((one) => one.isCut && one.graphics?.some((id) => half.graphics!.includes(id)));
-        if (!rest || isInBook(other.page, rest) || other.reply.pictures.some((one) => one.parts.includes(rest.id))) continue;
+        if (!rest || isInBook(other.page, rest) || other.reply.pictures.some((one) => isChosen(other.page, one.parts, rest))) continue;
         const caption = captionsOn(other.page).filter(({ box }) => gapOf(box, rest.box) <= CAPTION_GAP).map(({ id }) => id);
         keep(other, rest, kind, caption);
       }

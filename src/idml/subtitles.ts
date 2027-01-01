@@ -1,8 +1,8 @@
-import type { ReportItem } from "../types.js";
+import type { ParaInfo, ReportItem } from "../types.js";
 import { isNumberedTitle } from "../rules/chapter-numbers.js";
 import { joinTitles, lookAt } from "./broken-titles.js";
 import { DATE, LARGER, NAMES, PROSE, TITLE_CHARS, chainFrom, isMatter, isNumber, type Titles } from "./headings.js";
-import { append } from "./lists.js";
+import { append, mainOf } from "./lists.js";
 import { lettersOf, type PrintedPage } from "./print.js";
 import type { BookPara, IdmlBook } from "./read.js";
 import { textOf } from "./stories.js";
@@ -130,13 +130,21 @@ export function joinSubtitles(book: Book, listed: ReadonlySet<number>, loose: Ti
     return over.every((at) => at !== undefined && lookAt(book, at) === lookAt(book, last)) && new Set(over.map((at) => textAt(at!))).size === own.length;
   };
 
+  /** The level of a title that begins with a year: that of most others which begin as it does, as its second half may be set to the right, as those of them are. */
+  const levelOfYear = (first: number, second: number): ParaInfo["headingLevel"] => {
+    const seconds = new Set(joined.values());
+    const levels = new Map<ParaInfo["headingLevel"], number>();
+    for (const { index, headingLevel, styleName } of infos) if (headingLevel && index !== second && !seconds.has(index) && styleName === infos[first]!.styleName && paragraphs[index]!.align === paragraphs[first]!.align && Math.abs(sizeAt(index) - sizeAt(first)) <= SAME) levels.set(headingLevel, (levels.get(headingLevel) ?? 0) + 1);
+    return mainOf(levels) ?? infos[second]!.headingLevel;
+  };
+
   const unproven = new Set<number>();
   const found = pairs.map((one) => ({ ...one, isSure: isListed(one) || isLevelWith(one.last, one.second), isLikely: isDashed(one) || isOfLook(one) }));
   for (const { first, last, second, isSure, isLikely } of found) {
     if (!isSure && !isLikely) continue;
     joinTitles(book, first, second);
     if (DASHED.test(textAt(second)) || /[/／]$/.test(textAt(last))) book.gaps.set(second, "");
-    infos[first]!.headingLevel ||= infos[second]!.headingLevel;
+    if (!infos[first]!.headingLevel) infos[first]!.headingLevel = levelOfYear(first, second);
     infos[second]!.headingLevel = infos[first]!.headingLevel;
     loose.delete(second);
     if (!isSure) unproven.add(last);

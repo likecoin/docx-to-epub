@@ -106,7 +106,7 @@ export interface StoryPara {
 
 /** Text of the file that is not in the EPUB, and why. */
 export interface LeftOut {
-  reason: "master" | "hidden" | "pasteboard" | "no-frame" | "not-in-pdf" | "running-head" | "endnote-story" | "contents" | "note-number" | "in-picture" | "title-ornament" | "unpainted" | "covered" | "overset" | "no-glyph";
+  reason: "master" | "hidden" | "pasteboard" | "no-frame" | "not-in-pdf" | "running-head" | "endnote-story" | "contents" | "note-number" | "in-picture" | "title-ornament" | "unpainted" | "covered" | "overset" | "no-glyph" | "told";
   /** One paragraph. */
   text: string;
   /** The page it is on as InDesign names it, null when on none. */

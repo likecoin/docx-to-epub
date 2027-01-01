@@ -303,6 +303,40 @@ describe("a book from InDesign", () => {
     expect(await drawn([50, 200, 350, 450], [1, 2, 3])).toMatchObject({ pages: [1, 2, 3] });
   });
 
+  it("takes a figure of many paths for an ornament where many pages have it in one place, and tells of what one has besides", async () => {
+    const told = async (drawingsOn: (number: number) => number[][], images: Record<number, { box: number[]; size: number[] }[]> = {}) => {
+      const pdf = fakePdf(PRINT, { images });
+      const plain = pdf.pictures!;
+      pdf.pictures = async (number) => ({ ...(await plain(number)), drawings: drawingsOn(number) });
+      const made = await make(book(), pdf);
+      return [item(made, "pdf-only-picture")?.pages, item(made, "pdf-only-ornament")?.pages];
+    };
+    const figure = Array.from({ length: 12 }, (_, i) => [20 + (i % 4) * 25, 60 + Math.floor(i / 4) * 25, 42 + (i % 4) * 25 + i, 82 + Math.floor(i / 4) * 25]);
+    const own = Array.from({ length: 12 }, (_, i) => [200 + (i % 4) * 40, 200 + Math.floor(i / 4) * 40, 230 + (i % 4) * 40 + i, 235 + Math.floor(i / 4) * 40]);
+    expect(await told(() => figure)).toEqual([undefined, [1, 2, 3]]);
+    expect((await told((number) => (number < 3 ? figure : [])))[0]).toEqual([1, 2]);
+    expect((await told((number) => (number === 2 ? [...figure, ...own] : figure)))[0]).toEqual([2]);
+    // A large picture may be one that chapters share, and is asked about.
+    const wide = [{ box: [50, 200, 350, 450], size: [900, 750] }];
+    expect((await told(() => [], { 1: wide, 2: wide, 3: wide }))[0]).toEqual([1, 2, 3]);
+  });
+
+  it("takes what three pages without words have alike, each beside the title of a part, for an ornament", async () => {
+    const titles = ["第一部　山谷", "第二部　鐘聲", "第三部　木橋"];
+    const parts = async (count: number): Promise<(number[] | undefined)[]> => {
+      const pages = Array.from({ length: 2 * count }, (_, page) => page);
+      const idml = await makeIdml({
+        pages: 2 * count, isFacing: true, stories: Object.fromEntries(titles.slice(0, count).map((title, i) => [`t${i}`, para(title)])),
+        items: titles.slice(0, count).map((_, i) => ({ page: 2 * i + 1, story: `t${i}`, box: [40, 60, 360, 140] })),
+      });
+      const pdf = fakePdf(pages.map((page) => (page % 2 ? [[40, 80, titles[(page - 1) / 2]!]] : [])), { images: Object.fromEntries(pages.filter((page) => page % 2 === 0).map((page) => [page + 1, [{ box: [page ? 50 : 50.6, 200, 350, 450], size: [900, 750] }]])) });
+      const { report } = await buildIdmlWith({ book: await readIdml({ idml, pdf }), pdf, meta }, await nodeImageProcessor());
+      return ["pdf-only-picture", "pdf-only-ornament"].map((code) => report.find((one) => one.code === code)?.pages);
+    };
+    expect(await parts(3)).toEqual([undefined, [1, 3, 5]]);
+    expect((await parts(2))[0]).toEqual([1, 3]);
+  });
+
   it("leaves out nothing it draws untold, however small or often", async () => {
     const drawn = async (drawings: number[][], on = [3], rules: number[][] = []) => {
       const pdf = fakePdf(PRINT);
@@ -507,7 +541,7 @@ describe("a book from InDesign", () => {
     type Four = [number, number, number, number];
     const first = [{ page: 3, box: [100, 200, 300, 260] as Four, file: "a.jpg", id: "a" }, { page: 3, box: [100, 265, 300, 285] as Four, story: "known" }];
     const shown = (box: Four): { box: Four; size: [number, number] } => ({ box, size: [900, 900] });
-    it("opens the chapter of its page with its picture, though it is read first", async () => {
+    it("is with its picture in the chapter of its page, under the title, though it is read first", async () => {
       const picture: Four = [100, 80, 300, 300];
       const print = [[...PRINT[0]!, [100, 575, known]], [[20, 70, "渡口的燈塔"], [40, 480, "第二章　鐘聲"], [40, 510, LINES[2]!]], PRINT[2]!] as [number, number, string][][];
       const items = [{ page: 0, box: [100, 480, 300, 560] as Four, file: "a.jpg", id: "a" }, { page: 0, box: [100, 565, 300, 585] as Four, story: "known" }, { page: 1, box: [15, 60, 95, 78] as Four, story: "shared" }, { page: 1, box: picture, file: "b.jpg", id: "b" }, { page: 1, box: [40, 460, 360, 490] as Four, story: "head" }];
@@ -515,7 +549,7 @@ describe("a book from InDesign", () => {
       const spec = book({ body, styles, stories: { known: small(known), shared: small("渡口的燈塔"), head: para("第二章　鐘聲", { style: "title", size: 20 }) }, items });
       const { html } = await make(spec, fakePdf(print, { images: { 1: [shown([100, 480, 300, 560])], 2: [shown(picture)] } }));
       const chapter = html.find((one) => one.includes("鐘聲</h1>"))!;
-      expect(chapter).toMatch(/<img[^>]*alt="渡口的燈塔"[^]*<h1/);
+      expect(chapter).toMatch(/<h1[^]*<img[^>]*alt="渡口的燈塔"/);
     });
     it("keeps a picture on the facing page out of the box of a pair", async () => {
       const [alone, ...pair]: Four[] = [[60, 80, 340, 200], [60, 100, 160, 200], [170, 100, 270, 200]];
@@ -1118,7 +1152,7 @@ describe("checkIdml", () => {
       expect(html.map((one) => one.includes("燈火一盞盞亮起"))).toEqual([false, true, false]);
     });
 
-    it("puts a picture above a title into the chapter it opens", async () => {
+    it("puts a picture above a title into the chapter it opens, under the title", async () => {
       const print = [PRINT[0]!, [[40, 480, "第二章　鐘聲"], [40, 510, LINES[2]!]] as [number, number, string][], PRINT[2]!];
       const items = [{ page: 1, box: [100, 80, 300, 300] as [number, number, number, number], file: "a.jpg" }, { page: 1, box: [40, 460, 360, 490] as [number, number, number, number], story: "head" }];
       const body = [para("第一章　山谷", { style: "title", size: 20 }), para(LINES[0]!), para(LINES[1]!), para("第三章　細雨", { style: "title", size: 20 }), para(LINES[3]!)].join("");
@@ -1126,7 +1160,7 @@ describe("checkIdml", () => {
       const { html } = await make(spec, fakePdf(print, { images: { 2: [{ box: [100, 80, 300, 300], size: [900, 900] }] } }));
       const at = html.findIndex((one) => one.includes("鐘聲</h1>"));
       expect(html.findIndex((one) => one.includes("image_001"))).toBe(at);
-      expect(html[at]!.indexOf("image_001")).toBeLessThan(html[at]!.indexOf("<h1"));
+      expect(html[at]!.indexOf("image_001")).toBeGreaterThan(html[at]!.indexOf("<h1"));
     });
 
     it("leaves the end of a chapter under a picture where it is", async () => {

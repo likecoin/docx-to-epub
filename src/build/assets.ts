@@ -14,6 +14,8 @@ const EXTENSIONS: Record<string, string> = {
 
 const isCoverType = (type: string): type is CoverImage["mediaType"] => type === "image/jpeg" || type === "image/png";
 const COVER_MIN_SIDE = 1600;
+/** The pixels of a cover at which stores turn it away. */
+const COVER_MOST_PIXELS = 4_000_000;
 
 /** A cover's type from its bytes, null when it is neither a JPEG nor a PNG. */
 export function sniffCoverType(data: Uint8Array): CoverImage["mediaType"] | null {
@@ -159,7 +161,11 @@ export async function processCover(
       }
       data = srgb.data;
     }
-    ({ data, mediaType } = await processor.fit(data, mediaType, COVER_BOX));
+    const fitted = await processor.fit(data, mediaType, COVER_BOX);
+    // Made smaller, one well compressed may take more room than it did.
+    // One that is upright only by a note of its camera would lie on its side where that is not read.
+    const isKept = exifTurn(data) === 0 && isCoverType(mediaType) && fitted.data.length > data.length && source.width * source.height < COVER_MOST_PIXELS;
+    if (!isKept) ({ data, mediaType } = fitted);
     let stored: CoverImage["mediaType"] = "image/jpeg";
     if (isCoverType(mediaType)) stored = mediaType;
     else ({ data } = await processor.toSrgbJpeg(data));

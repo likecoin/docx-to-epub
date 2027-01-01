@@ -16,7 +16,7 @@ export class UnsupportedImageError extends Error {
   }
 }
 
-/** What a platform has to provide, both of which throw `UnsupportedImageError`. */
+/** What a platform has to provide, all of which throw `UnsupportedImageError`. */
 export interface ImageCodec {
   size: ImageProcessor["size"];
   /**
@@ -24,6 +24,8 @@ export interface ImageCodec {
    * scaled down to fit the box when there is one.
    */
   toJpeg(data: Uint8Array, box?: ImageBox): Promise<Uint8Array>;
+  /** The pixels of an upright sRGB picture, on white and scaled down to fit the box. */
+  pixels(data: Uint8Array, box: ImageBox): Promise<{ data: Uint8ClampedArray; width: number; height: number }>;
   /** An upright PNG of the pixels in `cropBox`, which leaves none when it is null. */
   crop(data: Uint8Array, crop: ImageCrop): Promise<Uint8Array>;
 }
@@ -82,6 +84,7 @@ function isSrgbJpeg(data: Uint8Array): boolean {
 export function createImageProcessor(codec: ImageCodec): ImageProcessor {
   return {
     size: codec.size,
+    pixels: codec.pixels,
 
     async crop(data, crop): Promise<Uint8Array> {
       // One frame would stand for the whole animation, and pixels for vector art.

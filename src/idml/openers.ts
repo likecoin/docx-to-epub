@@ -1,9 +1,9 @@
 import type { PdfSource, Raster } from "../tables/pdf.js";
 import type { BookMeta, ImageProcessor, ImageRef, ReportItem } from "../types.js";
-import { cropped, cutter, inkOf, pictureFile, picturesOn, scaled, squaresOf, withoutText } from "./capture.js";
+import { cropped, cutter, inkOf, isRunningLine, pictureFile, picturesOn, scaled, squaresOf, withoutText } from "./capture.js";
 import { drawnOpener } from "./drawn-titles.js";
 import { isNumber } from "./headings.js";
-import { around, clipped, grown, overlap, shifted } from "./layout.js";
+import { around, clipped, grown, holds, onTrimmed, overlap, shifted } from "./layout.js";
 import { append, pagesOf } from "./lists.js";
 import { originsOf, type Origin } from "./origins.js";
 import { tintOf } from "./page-grounds.js";
@@ -13,7 +13,7 @@ import type { BookPara, IdmlBook } from "./read.js";
 import { remembered } from "./remember.js";
 import { notesOf, textOf } from "./stories.js";
 import { mainTitle } from "./title-page.js";
-import type { Box } from "./types.js";
+import { folioOf, type Box } from "./types.js";
 
 /** A page designed as a whole around its title, which goes into the book as a picture of it. */
 export interface Opener {
@@ -58,6 +58,8 @@ const PHONE = 360;
 const LEGIBLE = 10;
 /** The paper left around what is on a white page, in points. */
 const MARGIN = 6;
+/** Images that take so much of a page are what its title stands on. */
+const PICTURED = 0.5;
 /** The space left around a pattern cut out of its page, in points. */
 const EDGED = 2;
 /** What comes this near to every edge takes the whole page, in points. */
@@ -80,8 +82,9 @@ const SAME_PLACE = 2;
 /** Print differs from its page without text by this much where a letter is. */
 const SEEN = 40;
 
-type Doubt = "unfound" | "small" | "levels" | "odd" | "text" | "set";
+type Doubt = "long" | "unfound" | "small" | "levels" | "odd" | "text" | "set";
 const DOUBT: Record<Doubt, string> = {
+  long: "圖上的引言較長",
   unfound: "未能在印刷頁確認標題的位置",
   small: "縮至手機闊度後，標題太小",
   levels: "同一頁有不同級別的標題",
@@ -109,13 +112,73 @@ interface Bare extends Sparse {
   isLong: boolean;
 }
 
+/** A line that parts the running head and the folio from a page runs along this much of it, this near to its edge. */
+const [RUNS, NEAR_EDGE] = [0.6, 0.15];
+/** What is drawn may reach past such a line by this much, in points. */
+const PAST = 3;
+
+/** About as large as the letters of a running head are, and how far apart two of a line may be, in points, as a dash or a space is between some. */
+const [HEAD_SIZE, HEAD_GAP] = [12, 36];
+/** The running head and the folio of a page as the boxes of their lines, each of which may run down the page or across it, with the room that print may set them off by. */
+function linesOfHeads({ x, y }: PrintedPage, heads: number[], isVertical: boolean): Box[] {
+  const lines: number[][] = [];
+  for (const i of heads) {
+    const last = lines.at(-1)?.at(-1);
+    const [across, down] = last === undefined ? [Infinity, Infinity] : [Math.abs(x[i]! - x[last]!), Math.abs(y[i]! - y[last]!)];
+    if (Math.min(across, down) <= HEAD_SIZE / 2 && Math.max(across, down) <= HEAD_GAP) lines.at(-1)!.push(i);
+    else lines.push([i]);
+  }
+  return lines.map((line) => grown(boxesAt({ x, y }, line, HEAD_SIZE, isVertical).reduce(around), 2));
+}
+
+/** Whether a line goes up the page, and where it is across it, or else down it. */
+function wayOf({ x0, y0, x1, y1 }: Box): { isUp: boolean; at: number } {
+  const isUp = y1 - y0 > x1 - x0;
+  return { isUp, at: (isUp ? x0 + x1 : y0 + y1) / 2 };
+}
+
+/** The lines that part the running head and the folio of a page from it, which many pages have, from the top left of its trim. */
+function edgeLines({ running }: IdmlBook, printed: PrintedPage, trim: Box, rules: number[][]): Box[] {
+  const [across, down] = [trim.x1 - trim.x0, trim.y1 - trim.y0];
+  const all = rules.map((rule) => onTrimmed(rule, printed));
+  const long = all.filter((one, i) => {
+    const { isUp, at } = wayOf(one);
+    const [length, high, most] = isUp ? [one.y1 - one.y0, down, across] : [one.x1 - one.x0, across, down];
+    return isRunningLine(running, rules[i]!) && length >= RUNS * high && Math.min(at, most - at) <= NEAR_EDGE * most;
+  });
+  // A picture over it may have it drawn in pieces.
+  return all.filter((one) => long.includes(one) || (Math.min(one.x1 - one.x0, one.y1 - one.y0) <= 1 && long.some((line) => wayOf(line).isUp === wayOf(one).isUp && Math.abs(wayOf(line).at - wayOf(one).at) <= 1)));
+}
+
+/** Whether a line from the top of a page to its foot, or across it, has a place on its outer side, by so much. */
+function isPast(line: Box, page: Box, { x, y }: { x: number; y: number }, by = 0): boolean {
+  const { isUp, at } = wayOf(line);
+  const [all, own] = isUp ? [page.x1, x] : [page.y1, y];
+  return at < all / 2 ? own < at - by : own > at + by;
+}
+
+/** What of a page is within those lines, but for one with something of its own past it. */
+function withinLines(page: Box, lines: Box[], hasOwnPast: (line: Box) => boolean): Box {
+  return lines.reduce((within, line) => {
+    if (hasOwnPast(line)) return within;
+    const { isUp, at } = wayOf(line);
+    const isBefore = at < (isUp ? page.x1 : page.y1) / 2;
+    const side = isUp ? (isBefore ? { x0: at + CUT } : { x1: at - CUT }) : isBefore ? { y0: at + CUT } : { y1: at - CUT };
+    return clipped(within, { ...page, ...side });
+  }, page);
+}
+
 /** What such a page looks like in print. */
 interface Look {
   /** Whether its title stands on a ground, or beside an illustration. */
   isDesign: boolean;
   box: Box;
+  /** What is drawn there, for a page that is not one picture to its edges. */
+  ink?: Box;
   /** The pages of the InDesign file it takes. */
   pages: number[];
+  /** The folio, the running head and the lines that part them from the page, which are of the book. */
+  marks: Box[];
   isAlone: boolean;
   doubt: Doubt | null;
 }
@@ -159,13 +222,13 @@ function barePages(book: IdmlBook, levels: number[], bookTitle: string): Bare[] 
 }
 
 /** Which letters of a page are of which paragraphs, looked for through the book once and only when asked. */
-function ownedIn({ paragraphs, print }: IdmlBook): (at: number) => ReadonlyMap<number, number> | undefined {
+export function ownedIn({ paragraphs, print }: IdmlBook): (at: number) => ReadonlyMap<number, number> | undefined {
   let owners: ReturnType<typeof ownersOf> | undefined;
   return (at) => (owners ??= ownersOf(paragraphs, print)).get(at);
 }
 
 /** Where the letters of a page are if it has no running text beside its paragraphs, and none of these is to stay text or goes on over the page. */
-function sparseOn(book: IdmlBook, at: number, all: number[], ownedOn: ReturnType<typeof ownedIn>, isTitlePage = false): Sparse | null {
+export function sparseOn(book: IdmlBook, at: number, all: number[], ownedOn: ReturnType<typeof ownedIn>, isTitlePage = false): Sparse | null {
   const { paragraphs, contents } = book;
   if (all.some((index) => contents.has(index) || paragraphs[index]!.table !== null || (paragraphs[index]!.isCaption && !isTitlePage) || notesOf(paragraphs[index]!).length)) return null;
   const owned = ownedOn(at);
@@ -183,15 +246,26 @@ interface Spot { x: number; y: number }
 const isSamePlace = (one: Spot, other: Spot): boolean => Math.abs(one.x - other.x) <= SAME_PLACE && Math.abs(one.y - other.y) <= SAME_PLACE;
 
 /** Where the letters of paragraphs are on a page. One too short to be looked for through the book is found among the letters no other has, where they say it in one place, which print may do twice over. */
-function spotsOn({ paragraphs, print }: IdmlBook, at: number, all: number[], owned: ReadonlyMap<number, number> | undefined): Map<number, number[]> {
+function spotsOn({ paragraphs, print, layout, match }: IdmlBook, at: number, all: number[], owned: ReadonlyMap<number, number> | undefined): Map<number, number[]> {
   const { letters, x, y } = print[at]!;
+  const page = layout.pages[at - match.offset];
+  const folio = page ? lettersOf(folioOf(page)) : "";
   const run = (from: number, length: number): number[] => Array.from({ length }, (_, i) => from + i);
   return new Map(all.map((index) => {
     const para = paragraphs[index]!;
     if (para.place) return [index, para.place.page === at ? run(para.place.at, reachIn(print, para.place, para)) : []];
     const own = lettersOf(textOf(para));
-    const found = own ? run(0, letters.length).filter((from) => letters.startsWith(own, from) && run(from, own.length).every((i) => !owned?.has(i))) : [];
-    const isOnePlace = found.every((from) => isSamePlace({ x: x[from]!, y: y[from]! }, { x: x[found[0]!]!, y: y[found[0]!]! }));
+    const placesOf = (said: string): number[] => (said ? run(0, letters.length).filter((from) => letters.startsWith(said, from) && run(from, said.length).every((i) => !owned?.has(i))) : []);
+    const isOneOf = (all: number[]): boolean => all.every((from) => isSamePlace({ x: x[from]!, y: y[from]! }, { x: x[all[0]!]!, y: y[all[0]!]! }));
+    // The 2 of a page numbered 32 is not that of its chapter.
+    const inFolio = new Set(folio.length > own.length ? placesOf(folio).flatMap((from) => run(from, folio.length)) : []);
+    const everywhere = placesOf(own);
+    const outside = everywhere.filter((from) => !inFolio.has(from));
+    const found = outside.length ? outside : everywhere;
+    const isOnePlace = isOneOf(found);
+    // Print may have the parts of a title in another order, as its number after its name.
+    const parts = found.length ? [] : textOf(para).split(/\s+/).map(lettersOf).filter(Boolean).map((part) => ({ part, places: placesOf(part) }));
+    if (parts.length > 1 && parts.every(({ part, places }) => part.length > 1 && places.length > 0 && isOneOf(places))) return [index, parts.flatMap(({ part, places }) => places.flatMap((from) => run(from, part.length))).sort((a, b) => a - b)];
     // Letters set up and down about a line may come in any order, where each is on the page but once.
     const apart = found.length || own.length < 2 || own.length > SCATTERED ? [] : [...own].map((letter) => run(0, letters.length).filter((i) => letters[i] === letter && !owned?.has(i)));
     if (apart.length && apart.every((spots) => spots.length === 1)) return [index, apart.flat()];
@@ -200,7 +274,7 @@ function spotsOn({ paragraphs, print }: IdmlBook, at: number, all: number[], own
 }
 
 /** The boxes of letters on a page, from its top left. */
-function boxesAt({ x, y }: PrintedPage, spots: number[], em: number, isVertical: boolean): Box[] {
+export function boxesAt({ x, y }: Pick<PrintedPage, "x" | "y">, spots: number[], em: number, isVertical: boolean): Box[] {
   const spread = (all: number[]): number => Math.max(...spots.map((i) => all[i]!)) - Math.min(...spots.map((i) => all[i]!));
   // A title may run down the page of a book that runs across.
   const runsDown = spots.length > 1 ? spread(y) > spread(x) : isVertical;
@@ -295,9 +369,10 @@ async function lookAt(book: IdmlBook, pdf: PdfSource, page: number, said: Said[]
   // Paper with nothing on it but text and lines is no design, and drawing it takes time. A plain ground is told of as a line is.
   const found = await picturesOn(book, pdf, number);
   const isLine = ([x0, y0, x1, y1]: number[]): boolean => Math.min(Math.abs(x1! - x0!), Math.abs(y1! - y0!)) < SQUARE;
-  const isNone: Look = { isDesign: false, box: trim, pages: [page], isAlone: false, doubt: null };
+  const isNone: Look = { isDesign: false, box: trim, pages: [page], marks: [], isAlone: false, doubt: null };
   if (!isKept && found && !found.images.length && !found.drawings.length && (found.rules ?? []).every(isLine) && !book.cleared.has(number)) return isNone;
-  const own = said.map(({ size, spots, isDrawn }) => ({ isDrawn, letters: boxesAt(printed, spots, size, book.isVertical).map((box) => shifted(box, left, top)) }));
+  const hasName = said.some((one) => !one.isNumber);
+  const own = said.map(({ size, spots, isDrawn, isNumber: isOne }) => ({ isDrawn, isFaint: isOne && hasName && spots.length > 0, letters: boxesAt(printed, spots, size, book.isVertical).map((box) => shifted(box, left, top)) }));
   const drawn = await withoutText(pdf, number, SCALE);
   const bare = cropped(drawn, scaled(trim, SCALE));
   if (!bare.data.length) return null;
@@ -336,7 +411,8 @@ async function lookAt(book: IdmlBook, pdf: PdfSource, page: number, said: Said[]
   const isFull = tint !== null || seen.x0 <= BLEEDS && seen.y0 <= BLEEDS && seen.x1 >= width - BLEEDS && seen.y1 >= height - BLEEDS;
   const shown = isFull ? trim : shifted({ x0: Math.max(0, seen.x0 - MARGIN), y0: Math.max(0, seen.y0 - MARGIN), x1: Math.min(width, seen.x1 + MARGIN), y1: Math.min(height, seen.y1 + MARGIN) }, trim.x0, trim.y0);
 
-  const isSeen = own.every(({ letters: all, isDrawn }) => isDrawn || all.length > 0 && all.every((letter) => shareOf(letter, (i) => [0, 1, 2].some((c) => Math.abs(whole.data[i + c]! - bare.data[i + c]!) > SEEN)) > 0));
+  // The number of a chapter may be as faint as a watermark beside its name.
+  const isSeen = own.every(({ letters: all, isDrawn, isFaint }) => isDrawn || isFaint || all.length > 0 && all.every((letter) => shareOf(letter, (i) => [0, 1, 2].some((c) => Math.abs(whole.data[i + c]! - bare.data[i + c]!) > SEEN)) > 0));
   // The other page of a spread may have pictures of its own, or be one with this.
   const others = print.flatMap((one, at) => {
     if (one.number !== number || one === printed) return [];
@@ -347,12 +423,37 @@ async function lookAt(book: IdmlBook, pdf: PdfSource, page: number, said: Said[]
   });
   const joined = isFull && !apart ? others.filter(({ half, isBare }) => isBare && isOneGround(drawn, scaled(trim, SCALE), scaled(half, SCALE))) : [];
   const { x0, y0, x1, y1 } = [shown, ...joined.map(({ half }) => half)].reduce(around);
+  const lines = edgeLines(book, printed, trim, found?.rules ?? []);
+  const paper = { x0: 0, y0: 0, x1: width, y1: height };
+  const ofHeads = new Set(heads);
+  /** The letters of what the book has on the page, as the name of a part over its line. */
+  const words = lines.length ? [...(ownedIn(book)(page + match.offset)?.keys() ?? [])].filter((i) => !ofHeads.has(i)) : [];
+  /** Whether a title, or anything drawn that is not one even ground, is past a line. */
+  const hasOwnPast = (line: Box): boolean => {
+    if (words.some((i) => isPast(line, paper, { x: printed.x[i]!, y: printed.y[i]! }))) return true;
+    if (letters.map(inPage).some((one) => isPast(line, paper, { x: (one.x0 + one.x1) / 2, y: (one.y0 + one.y1) / 2 }))) return true;
+    let first = -1;
+    for (let y = EDGE; y < height - EDGE; y += 1) for (let x = EDGE; x < width - EDGE; x += 1) {
+      if (!isPast(line, paper, { x, y }, PAST) || lines.some((other) => holds(other, x, y, PAST))) continue;
+      const i = (Math.floor(y * SCALE) * bare.width + Math.floor(x * SCALE)) * 4;
+      if (first < 0) first = i;
+      // A ground that goes on to the edge is of the page.
+      if (isFull && [0, 1, 2].some((c) => bare.data[i + c]! < 255 - SEEN)) return true;
+      if ([0, 1, 2].some((c) => Math.abs(bare.data[i + c]! - bare.data[first + c]!) > FAINT)) return true;
+    }
+    return false;
+  };
   // A pattern may go on to the edge of the page, where the next one or a crop mark begins.
-  const box = apart ? clipped(shifted(grown(apart, EDGED), left, top), grown(trim, -CUT)) : isFull ? { x0: x0 + CUT, y0: y0 + CUT, x1: x1 - CUT, y1: y1 - CUT } : { x0, y0, x1, y1 };
+  const edge = isFull ? grown({ x0, y0, x1, y1 }, -CUT) : { x0, y0, x1, y1 };
+  const box = apart ? clipped(shifted(grown(apart, EDGED), left, top), grown(trim, -CUT)) : joined.length ? edge : clipped(edge, shifted(withinLines(paper, lines, hasOwnPast), left, top));
   const names = said.filter((one) => !one.isNumber);
   const isLegible = Math.max(...(names.length ? names : said).map(({ size }) => size)) * PHONE >= LEGIBLE * (box.x1 - box.x0);
   const isAlone = others.every((one) => joined.includes(one) || (one.isBare && one.isBlank));
-  return { isDesign: true, box, pages: [page, ...joined.flatMap((one) => (layout.pages[one.page] ? [one.page] : []))], isAlone, doubt: !isSeen ? "unfound" : !isLegible ? "small" : null };
+  // Without the lines, a number in the margin may be of anything. Past them a head may say the title of the chapter again.
+  const ofTitles = new Set([...words, ...said.flatMap(({ spots }) => spots)]);
+  const outer = [...printed.x.keys()].filter((i) => ofHeads.has(i) || (!ofTitles.has(i) && lines.some((line) => isPast(line, paper, { x: printed.x[i]!, y: printed.y[i]! }))));
+  const ofBook = lines.length ? [...linesOfHeads(printed, outer, book.isVertical), ...lines.map((line) => grown(line, 1))].map((mark) => shifted(mark, left, top)) : [];
+  return { isDesign: true, marks: ofBook, box, ...(!isFull && !apart && { ink: shifted(seen, left, top) }), pages: [page, ...joined.flatMap((one) => (layout.pages[one.page] ? [one.page] : []))], isAlone, doubt: !isSeen ? "unfound" : !isLegible ? "small" : null };
 }
 
 /** What pages were found to look like, as drawing one takes long and no choice changes it but what is its title. */
@@ -362,13 +463,19 @@ const look = (book: IdmlBook, pdf: PdfSource, page: number, said: Said[], heads:
 /** Cuts out the pages that are designed as a whole around their titles, numbered on from `count`. */
 export async function cutOpeners(book: IdmlBook, pdf: PdfSource, processor: ImageProcessor, levels: number[], bookTitle: string, count: number): Promise<Openers> {
   if (!pdf.renderWithout) return { openers: [], report: [] };
-  const { print, match, paragraphs } = book;
+  const { print, match, layout, paragraphs } = book;
   // A sign alone has no letters.
   const hasLetters = (index: number): boolean => lettersOf(textOf(paragraphs[index]!)) !== "";
   // What is in one story with its title is the text it stands over, not an epigraph.
   const isOverText = ({ titles, words }: Bare): boolean => words.some((word) => titles.some((title) => paragraphs[word]!.story === paragraphs[title]!.story));
   /** The title of the book and what is under it, as every page between the parts has them. */
   const titled = new Map<number, Set<number>>();
+  /** Pages of a title over a picture with too much said there to be kept as one, told of with those like them. */
+  const long: { number: number; level: number }[] = [];
+  const isPictured = async (number: number): Promise<boolean> => {
+    const size = layout.pages[0]!;
+    return ((await picturesOn(book, pdf, number))?.images ?? []).reduce((sum, [x0, y0, x1, y1]) => sum + Math.abs((x1! - x0!) * (y1! - y0!)), 0) >= PICTURED * size.width * size.height;
+  };
   const found: { bare: Bare; level: number; look: Look; isDrawn: boolean; isOverText: boolean }[] = [];
   const repeated = [...repeatedWords(book.leftOut.filter(({ size = 0 }) => size >= SHOWN * book.usual.size))];
   const bares = barePages(book, levels, bookTitle).map((bare) => ({ ...bare, level: Math.min(...bare.titles.map((index) => levels[index]!)), shown: shownOn(book, bare, repeated) }));
@@ -391,7 +498,10 @@ export async function cutOpeners(book: IdmlBook, pdf: PdfSource, processor: Imag
     const named = titles.filter(hasLetters);
     const { drawn, apart, others } = drawnOpener(book, page, named, words, at, loose.flatMap((i) => boxOf([i], 10)), await picturesOn(book, pdf, printed.number));
     const own = apart && (await isAllOf(book, pdf, page, [apart, ...others])) ? apart : null;
-    if (isLong && !own) continue;
+    if (isLong && !own) {
+      if (await isPictured(printed.number)) long.push({ number: printed.number, level });
+      continue;
+    }
     const seen = await look(book, pdf, page, named.map((index) => ({ ...saidBy(book, bare, index), isDrawn: drawn.has(index) })), heads, { apart: own, isKept: isTitled });
     if (!seen) continue;
     const isLost = !own && words.some((index) => hasLetters(index) && !at.has(index));
@@ -409,25 +519,32 @@ export async function cutOpeners(book: IdmlBook, pdf: PdfSource, processor: Imag
   }));
   const doubts: { number: number; why: Doubt }[] = [];
   const openers: Opener[] = [];
+  /** The levels of those in doubt. */
+  const unsure = new Set<number>();
   const told: number[] = [];
   const cut = cutter(book, pdf, processor);
-  for (const { bare, level, isDrawn, look: { isDesign, box, pages, isAlone, doubt } } of found) {
+  for (const { bare, level, isDrawn, look: { isDesign, box, pages, marks, isAlone, doubt } } of found) {
     const { number } = print[bare.page + match.offset]!;
     if (!isDesign) {
-      if (doubt) doubts.push({ number, why: doubt });
+      if (!doubt) continue;
+      doubts.push({ number, why: doubt });
+      unsure.add(level);
       continue;
     }
     const { length, isMost } = kept.get(level)!;
     if (bare.isLong && length < APART_LEAST) continue;
     const why = doubt ?? (isMost ? null : "odd");
-    const data = why ? null : (await cut(number, box, undefined, "page")).data;
+    const data = why ? null : (await cut(number, box, undefined, "page", marks)).data;
     if (!data) {
       doubts.push({ number, why: why ?? "text" });
+      unsure.add(level);
       continue;
     }
     if (isDrawn) told.push(number);
     openers.push({ image: pictureFile(count + openers.length + 1, data), pages, number, box, titles: bare.titles, words: bare.words, isAlone });
   }
+  for (const { number, level } of long) if (unsure.has(level)) doubts.push({ number, why: "long" });
+  doubts.sort((a, b) => a.number - b.number);
   const report: ReportItem[] = [];
   if (openers.length) {
     const pages = pagesOf(openers.map(({ number }) => number));
@@ -448,24 +565,49 @@ export interface TitlePages {
   report: ReportItem[];
 }
 
+/** The room left on each side of a title page cut from white paper, as a share of the picture, and in points at the least. */
+const [ROOM, ROOM_LEAST] = [0.03, 2];
+/** What is drawn on such a page, with that room around it as far as its trim allows. */
+export function roomAround(ink: Box, trim: Box): Box {
+  const [across, down] = [ink.x1 - ink.x0, ink.y1 - ink.y0].map((one) => Math.max(ROOM_LEAST, (one * ROOM) / (1 - 2 * ROOM))) as [number, number];
+  return clipped({ x0: ink.x0 - across, y0: ink.y0 - down, x1: ink.x1 + across, y1: ink.y1 + down }, trim);
+}
+
 /** Lettering lower than this, in points, is of an imprint or a dedication rather than of a title. */
 const TITLE_HIGH = 12;
 /** A line of the book's title in letters this large, in points, is its title page's, not its imprint's. */
 const TITLE_SIZE = 18;
 
+/** Lettering so many times as long as it is high is a name, as a mark of whoever publishes the book is not. */
+const TITLE_LONG = 2.5;
+/** So many lines of small lettering are of a text, as of the series a book is in. */
+const TEXT_LINES = 6;
+/** Who wrote, drew or made a book, as 林溪 著, on a line or after all else. */
+const CREDIT = /(?:^|\s)\S{2,}\s*(?:編著|编著|合著|[著繪绘編编譯译撰])(?=\s|$)/;
+
+/** The lines of lettering on a page, how high and how long each is. */
+function letteringOn({ print, match, layout, lettering }: IdmlBook, page: number): { high: number; long: number }[] {
+  const printed = print[page + match.offset];
+  const own = layout.pages[page];
+  if (!printed || !own) return [];
+  const trim = shifted({ x0: 0, y0: 0, x1: own.width, y1: own.height }, printed.left, printed.top);
+  return lettering.filter(({ number, box }) => number === printed.number && overlap(box, trim) > 0).map(({ box }) => {
+    const [across, down] = [box.x1 - box.x0, box.y1 - box.y0];
+    return { high: Math.min(across, down), long: Math.max(across, down) };
+  });
+}
+
 /**
  * The page before `first` that has nothing but drawings, among them the largest lettering of any such page, null where none is large enough.
  * The first page of the book is its cover or half title where there is another.
  */
-function letteredPage({ paragraphs, print, match, layout, lettering }: IdmlBook, first: number): number | null {
+function letteredPage(book: IdmlBook, first: number, innerCover: number | null): number | null {
+  const { paragraphs, print, match, layout } = book;
   const pages = print.flatMap((printed, at) => {
     const page = at - match.offset;
-    const own = layout.pages[page];
-    if (!own || page < 0 || page >= first) return [];
+    if (!layout.pages[page] || page < 0 || page >= first || page === innerCover) return [];
     if (printed.letters.length || wordsOn(paragraphs, page).length) return [];
-    const trim = shifted({ x0: 0, y0: 0, x1: own.width, y1: own.height }, printed.left, printed.top);
-    const lines = lettering.filter(({ number, box }) => number === printed.number && overlap(box, trim) > 0);
-    const high = Math.max(0, ...lines.map(({ box }) => Math.min(box.y1 - box.y0, box.x1 - box.x0)));
+    const high = Math.max(0, ...letteringOn(book, page).map((line) => line.high));
     return high >= TITLE_HIGH ? [{ page, high }] : [];
   });
   const inside = pages.length > 1 ? pages.filter(({ page }) => page > 0) : pages;
@@ -474,9 +616,9 @@ function letteredPage({ paragraphs, print, match, layout, lettering }: IdmlBook,
 
 /**
  * Cuts out the title pages, before the first chapter, whose title is drawn or is one with an illustration or a ground,
- * numbered on from `count`, and tells of words such a page should have and has not.
+ * numbered on from `count`, and tells of words such a page should have and has not. An inner cover is none.
  */
-export async function cutTitlePages(book: IdmlBook, pdf: PdfSource, processor: ImageProcessor, titles: ReadonlySet<number>, meta: Pick<BookMeta, "title" | "author" | "lang">, count: number): Promise<TitlePages> {
+export async function cutTitlePages(book: IdmlBook, pdf: PdfSource, processor: ImageProcessor, titles: ReadonlySet<number>, meta: Pick<BookMeta, "title" | "author" | "lang">, count: number, innerCover: number | null = null): Promise<TitlePages> {
   const { print, match, paragraphs } = book;
   const title = lettersOf(meta.title);
   // A subtitle may stand apart from the title, or not at all.
@@ -493,11 +635,13 @@ export async function cutTitlePages(book: IdmlBook, pdf: PdfSource, processor: I
   let [isTitleDrawn, isTitleSaid, isTitleSet, isNamed] = [false, false, false, false];
   const texts: number[] = [];
   /** Puts a page in as a picture of itself, and tells whether it could. */
-  const add = async (page: number, seen: Pick<Look, "box" | "isAlone">, words: number[]): Promise<boolean> => {
+  const add = async (page: number, seen: Pick<Look, "box" | "ink" | "isAlone">, words: number[]): Promise<boolean> => {
     const { number, left, top } = print[page + match.offset]!;
-    const { data } = await cut(number, seen.box, undefined, "page");
+    const own = book.layout.pages[page]!;
+    const box = seen.ink ? roomAround(seen.ink, shifted({ x0: 0, y0: 0, x1: own.width, y1: own.height }, left, top)) : seen.box;
+    const { data } = await cut(number, box, undefined, "page");
     if (!data) return false;
-    out.plates.push({ image: pictureFile(count + out.plates.length + 1, data), page, box: shifted(seen.box, -left, -top), isFull: true, isImageOnly: false, caption: [], words });
+    out.plates.push({ image: pictureFile(count + out.plates.length + 1, data), page, box: shifted(box, -left, -top), isFull: true, isImageOnly: false, caption: [], words });
     if (seen.isAlone) out.alone.push(number);
     return true;
   };
@@ -517,12 +661,15 @@ export async function cutTitlePages(book: IdmlBook, pdf: PdfSource, processor: I
     const others = all.filter((index) => !book.contents.has(index));
     const [forName, forAuthor] = others.length < all.length ? [saidIn(all), saidIn(others)] : [letters, letters];
     isNamed ||= (name.length > 1 && forName.includes(name)) || authors.some((one) => one.length > 1 && forAuthor.includes(one));
-    if (letters.length > OTHER_LETTERS) continue;
+    if (letters.length > OTHER_LETTERS || page === innerCover) continue;
     // It may be on lines of its own, but a word of a sentence is none.
     const lines = all.map((index) => lettersOf(textOf(paragraphs[index]!)));
     const isName = lines.some((_, from) => lines.some((__, to) => to >= from && lines.slice(from, to + 1).join("") === name));
     const [hasTitle, hasAuthor] = [isName || letters.includes(title), authors.every((one) => one.length > 1 && letters.includes(one)) && authors.length > 0];
-    if (!hasTitle && !hasAuthor) continue;
+    // Where the title is drawn, whoever the page says wrote the book tells what it is, be it not the name typed in.
+    const isCredited = !hasTitle && (all.some((index) => textOf(paragraphs[index]!).split("\n").some((line) => CREDIT.test(line.trim()))) || (!all.length && CREDIT.test(letters)))
+      && letteringOn(book, page).some(({ high, long }) => high >= TITLE_HIGH && long >= TITLE_LONG * high);
+    if (!hasTitle && !hasAuthor && !isCredited) continue;
     // Who wrote the book may stand by a picture as a caption does.
     const sparse = sparseOn(book, at, all, ownedOn, true);
     if (!sparse || all.some((index) => lettersOf(textOf(paragraphs[index]!)).length > sparse.spots.get(index)!.length)) continue;
@@ -534,7 +681,7 @@ export async function cutTitlePages(book: IdmlBook, pdf: PdfSource, processor: I
       // A subtitle may not be there at all, so only its own line tells that some of it is drawn.
       return isNameLacking || (isTitleLacking && !name.includes(lines[i]!));
     });
-    const seen = await look(book, pdf, page, [...all.map((index) => saidBy(book, sparse, index)), { size: 10, isNumber: false, spots: loose }].filter((one) => one.spots.length), heads, { isKept: isPartDrawn });
+    const seen = await look(book, pdf, page, [...all.map((index) => saidBy(book, sparse, index)), { size: 10, isNumber: false, spots: loose, isDrawn: !all.length }].filter((one) => one.spots.length), heads, { isKept: isPartDrawn || isCredited });
     const isDrawn = !hasTitle || isPartDrawn;
     if (seen?.isDesign && seen.doubt !== "unfound" && (await add(page, seen, all))) {
       isTitleDrawn ||= isDrawn;
@@ -546,17 +693,37 @@ export async function cutTitlePages(book: IdmlBook, pdf: PdfSource, processor: I
   }
   // Where all of a title page is drawn, no letter of it tells whose it is.
   const isFound = out.plates.length > 0;
-  const drawn = isFound || isTitleSaid || isTitleSet ? null : letteredPage(book, first);
+  const drawn = isFound || isTitleSaid || isTitleSet ? null : letteredPage(book, first, innerCover);
   if (drawn !== null) {
     const seen = await look(book, pdf, drawn, [], [], { isKept: true });
     if (seen && (await add(drawn, seen, []))) isTitleDrawn = true;
   }
   const pages = out.plates.map(({ page }) => print[page + match.offset]!.number);
+  // A page whose text is all drawn has nothing else to go in as.
+  const told: number[] = [];
+  for (let page = 0; page < first; page += 1) {
+    const printed = print[page + match.offset];
+    if (!printed || page === innerCover || printed.letters.length || wordsOn(paragraphs, page).length || out.plates.some((one) => one.page === page)) continue;
+    if (letteringOn(book, page).filter(({ high, long }) => high < TITLE_HIGH && long >= TITLE_LONG * high).length < TEXT_LINES) continue;
+    const seen = await look(book, pdf, page, [], [], { isKept: true });
+    if (seen && (await add(page, seen, []))) told.push(printed.number);
+  }
+  if (told.length) out.report.push({ level: "yellow", code: "text-drawn", pages: told, message: `有 ${told.length} 頁的文字在 INDD 和 PDF 都是圖形，沒有文字可用，已保留整頁的圖；如要改為文字，請自行輸入`, detail: `PDF 第 ${told.join("、")} 頁` });
   if (pages.length) {
     out.report.push({
       level: isTitleDrawn ? "yellow" : "green", code: "title-pages", pages,
       message: `書名頁（PDF 第 ${pages.join("、")} 頁）的書名和圖是一個整體，已保留整頁設計${isTitleDrawn ? "。書名有圖形字，請核對" : ""}`,
     });
+  }
+  const twice = paragraphs.flatMap((para, index) => {
+    const own = lettersOf(textOf(para));
+    if (para.place || para.page >= first || !own || out.plates.some(({ page }) => page === para.page)) return [];
+    const isAgain = paragraphs.some((other, at) => at !== index && other.page === para.page && other.place && lettersOf(textOf(other)) === own);
+    const printed = print[para.page + match.offset];
+    return isAgain && printed && printed.letters.split(own).length === 2 ? [{ number: printed.number, text: textOf(para).trim() }] : [];
+  });
+  if (twice.length) {
+    out.report.push({ level: "yellow", code: "title-line-twice", pages: pagesOf(twice.map(({ number }) => number)), message: `書名頁有 ${twice.length} 行文字在 INDD 出現兩次，PDF 只印一次，EPUB 已照 INDD 保留，請核對`, detail: twice.map(({ number, text }) => `PDF 第 ${number} 頁：多出「${text}」`).join("\n") });
   }
   if (!isFound && texts.length && !isTitleSaid) {
     out.report.push({ level: "yellow", code: "title-page-lacks", pages: pagesOf(texts), message: `書名頁的文字沒有書名「${meta.title}」，可能是圖形，請自行補上` });

@@ -123,6 +123,31 @@ describe("where a picture goes among the text", () => {
     expect(out.map((para) => (para.isPicture ? "圖" : textOf(para))).join(" ")).toBe("甲 圖 說 q 圖 說 p 乙");
   });
 
+  describe("of several in rows on a page of upright lines", () => {
+    const [upper, lower] = [[40, 60, 120, 160], [40, 180, 120, 280]] as const;
+    const grid = [0, 100, 200].flatMap((right) => [upper, lower].map(([x0, y0, x1, y1]) => box(x0 + right, y0, x1 + right, y1)));
+    /** Their places in the order they come in, from the left in the upper row, and then in the lower. */
+    const orderOf = (files: string[]): number[] => {
+      const { paragraphs, printed } = page([["甲", 300, 320]], [box(40, 300, 360, 560)], { isVertical: true });
+      const spots = [0, 2, 4, 1, 3, 5].map((at) => grid[at]!);
+      const known = new Map(files.map((file, i) => [`p${i + 1}`, { id: `p${i + 1}`, page: 0, pages: [0], box: spots[i]!, file } as Graphic]));
+      return settlePictures([...[3, 6, 1, 5, 2, 4].map((at) => pictureOf(known.get(`p${at}`)!)), ...paragraphs], known, pictureOf, printed).flatMap(({ inlines: [first] }) => (first?.kind === "graphic" ? [Number(first.id.slice(1))] : []));
+    };
+
+    it("begins at the right of the upper one", () => {
+      expect(orderOf(Array.from({ length: 6 }, (_, i) => `山谷${"甲丁丙乙戊己"[i]!}.jpg`))).toEqual([3, 2, 1, 6, 5, 4]);
+    });
+
+    it("goes by the numbers after the one name of their files, from the left", () => {
+      expect(orderOf(["信件.jpg", "信件 2.jpg", "信件 3.jpg", "信件 4.jpg", "信件 5.jpg", "信件 6.jpg"])).toEqual([1, 2, 3, 4, 5, 6]);
+    });
+
+    it("does not go by numbers that are of a camera, or in no such order", () => {
+      expect(orderOf([41, 42, 43, 44, 45, 46].map((n) => `DSC_00${n}.jpg`))).toEqual([3, 2, 1, 6, 5, 4]);
+      expect(orderOf([2, 1, 3, 4, 5, 6].map((n) => `信件 ${n}.jpg`))).toEqual([3, 2, 1, 6, 5, 4]);
+    });
+  });
+
   it("stays ahead of one of the next page that has no text to go by", () => {
     const { paragraphs, printed } = page([["章", 300, 60, { size: 18 }], ["甲", 270, 60]], [box(240, 40, 360, 560)], { isVertical: true });
     const known = new Map([["p", { id: "p", page: 0, pages: [0, 1], box: box(-400, 20, 230, 580) }], ["q", { id: "q", page: 1, pages: [1], box: box(20, 20, 380, 580) }]].map(([id, own]) => [id as string, own as Graphic]));

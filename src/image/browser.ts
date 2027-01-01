@@ -1,4 +1,4 @@
-import type { ImageProcessor } from "../types.js";
+import type { ImageBox, ImageProcessor } from "../types.js";
 import { cropBox } from "./crop.js";
 import { JPEG_QUALITY, UnsupportedImageError, createImageProcessor } from "./processor.js";
 
@@ -18,6 +18,22 @@ async function decode(data: Uint8Array): Promise<ImageBitmap> {
   }
 }
 
+/** Draws a picture on white, scaled down to fit the box when there is one. */
+async function drawn(data: Uint8Array, box?: ImageBox): Promise<{ canvas: OffscreenCanvas; context: OffscreenCanvasRenderingContext2D }> {
+  const bitmap = await decode(data);
+  const scale = box ? Math.min(1, box.maxWidth / bitmap.width, box.maxHeight / bitmap.height) : 1;
+  const width = Math.max(1, Math.round(bitmap.width * scale));
+  const height = Math.max(1, Math.round(bitmap.height * scale));
+  const canvas = new OffscreenCanvas(width, height);
+  const context = canvas.getContext("2d")!;
+  context.fillStyle = "#ffffff";
+  context.fillRect(0, 0, width, height);
+  context.imageSmoothingQuality = "high";
+  context.drawImage(bitmap, 0, 0, width, height);
+  bitmap.close();
+  return { canvas, context };
+}
+
 export const browserImageProcessor: ImageProcessor = createImageProcessor({
   async size(data) {
     const bitmap = await decode(data);
@@ -27,19 +43,15 @@ export const browserImageProcessor: ImageProcessor = createImageProcessor({
   },
 
   async toJpeg(data, box) {
-    const bitmap = await decode(data);
-    const scale = box ? Math.min(1, box.maxWidth / bitmap.width, box.maxHeight / bitmap.height) : 1;
-    const width = Math.max(1, Math.round(bitmap.width * scale));
-    const height = Math.max(1, Math.round(bitmap.height * scale));
-    const canvas = new OffscreenCanvas(width, height);
-    const context = canvas.getContext("2d")!;
-    context.fillStyle = "#ffffff";
-    context.fillRect(0, 0, width, height);
-    context.imageSmoothingQuality = "high";
-    context.drawImage(bitmap, 0, 0, width, height);
-    bitmap.close();
+    const { canvas } = await drawn(data, box);
     const blob = await canvas.convertToBlob({ type: "image/jpeg", quality: JPEG_QUALITY / 100 });
     return new Uint8Array(await blob.arrayBuffer());
+  },
+
+  async pixels(data, box) {
+    const { canvas, context } = await drawn(data, box);
+    const { data: own, width, height } = context.getImageData(0, 0, canvas.width, canvas.height);
+    return { data: own, width, height };
   },
 
   async crop(data, crop) {

@@ -6,7 +6,7 @@ import { append, pagesOf } from "./lists.js";
 import { lettersOf, usualSize, type Place, type PrintedPage } from "./print.js";
 import { notesOf, textOf, type Stories } from "./stories.js";
 import type { Box, Graphic, StoryPara } from "./types.js";
-import { REPEATED, sizeOf, sortLeftovers, unfoundPages, type Leftovers, type Mark, type Split } from "./untold.js";
+import { HOLLOW, REPEATED, nameIn, placeOf, sizeOf, sortLeftovers, unfoundPages, type Leftovers, type Mark, type Split } from "./untold.js";
 import { isBare } from "./whole-pages.js";
 import { cropped, scaled } from "./capture.js";
 import { isCode, isSquare } from "./codes.js";
@@ -232,9 +232,15 @@ const NOTICED = 0.01;
 const DRAWINGS = 10;
 /** What shows of the next page's picture where the two meet is narrower than this, in points. */
 const STRIP = 24;
+/** A line of running text that is printed as outlines is no higher than this, in points. */
+const LINE_HIGH = 24;
+/** Nor is the sign of a publisher lower than this. */
+const SIGN = 12;
 
 /** What shows on a page by less than this, in points, is of its edge. */
 const RIM = 2;
+/** A page that opens a part has no more letters than this. */
+const isOfFew = (letters: number): boolean => letters > 0 && letters <= 80;
 /** The kind of what is too small for its size alone to tell of it. */
 export const SLIGHT = "細小圖形";
 
@@ -242,6 +248,8 @@ export interface StrayPicture {
   /** The page of the PDF, counted from 1. */
   number: number;
   kind: string;
+  /** Whether all that the first page of the book has is small, as the sign of whoever publishes it is. */
+  isSign?: boolean;
 }
 
 /** What the PDF has that the InDesign file has no placed picture for. */
@@ -266,6 +274,10 @@ export async function strayPictures({ layout, print, offset, paragraphs, found, 
   const small = new Map<string, Mark[]>();
   /** Likewise what is drawn in a path or a few. */
   const alone = new Map<string, Mark[]>();
+  /** And large pictures beside the pages that open parts, by their place. */
+  const large = new Map<string, Mark[]>();
+  /** What is drawn on each page. */
+  const sketches: { number: number; left: number; top: number; whole: number; strokes: Box[]; hasLetters: (box: Box) => boolean }[] = [];
   for (let number = 1; number <= found.length; number += 1) {
     const { images, drawings, parts, rules } = found[number - 1]!;
     for (const [at, printed] of print.entries()) {
@@ -294,43 +306,82 @@ export async function strayPictures({ layout, print, offset, paragraphs, found, 
       }
       const unknown = shownBoxes(seen, known).filter(isStray);
       const stray = unknown.filter((box) => areaOf(box) > NOTICED * whole && Math.min(box.x1 - box.x0, box.y1 - box.y0) > STRIP);
+      // One on a page of no words, beside one of few, may go on from that as its lines do.
+      const isBeside = !printed.letters.length && layout.pages.some(({ spread }, other) => other !== at - offset && spread === layout.pages[at - offset]?.spread && isOfFew(print[other + offset]?.letters.length ?? 0));
       for (const box of stray) {
-        if (areaOf(box) < SMALL * whole) append(small, sizeOf(box), { number, box: shifted(box, printed.left, printed.top) });
-        else pages.set(number, "圖片");
+        if (areaOf(box) < SMALL * whole) append(small, nameIn(small, sizeOf(box)), { number, box: shifted(box, printed.left, printed.top) });
+        else if (!isBeside) pages.set(number, "圖片");
+        else append(large, nameIn(large, placeOf(box)), { number, box: shifted(box, printed.left, printed.top) });
       }
       const hasLetters = (box: Box): boolean => printed.x.some((x, i) => x >= box.x0 - 2 && x <= box.x1 + 2 && printed.y[i]! >= box.y0 - 2 && printed.y[i]! <= box.y1 + 2);
       const drawn = drawings.map((one, i): Drawn => ({ box: onPage(one), parts: parts?.[i] ?? 1 })).filter(({ box }) => areaOf(box) > 0);
       const lettered = new Set(drawn.filter(({ box }) => hasLetters(box)));
       const bare = drawn.filter((one) => !lettered.has(one));
-      const strokes = outlined.has(at) ? [] : bare.map(({ box }) => box).filter(isStray);
-      if (strokes.length < DRAWINGS) for (const box of strokes.filter((one) => areaOf(one) > NOTICED * whole)) {
-        if (areaOf(box) < SMALL * whole) append(alone, sizeOf(box), { number, box: shifted(box, printed.left, printed.top) });
-        else if (!pages.has(number)) pages.set(number, "圖形或標誌");
-      }
-      const isDrawn = strokes.length >= DRAWINGS && areaOf(strokes.reduce(around)) > NOTICED * whole;
-      if (isDrawn && !pages.has(number)) pages.set(number, "圖形或標誌");
+      // Words the InDesign file has are in the book, however they are printed.
+      const said = layout.frames.filter(({ story, page: on }) => on === at - offset && isUnfound(story, on)).map(({ box }) => box);
+      // A line of them is no drawing where the page has no other letters.
+      const isLine = (box: Box): boolean => !printed.letters.length && Math.min(box.x1 - box.x0, box.y1 - box.y0) <= LINE_HIGH && said.some((frame) => overlap(frame, box) > 0.5 * areaOf(box));
+      if (!outlined.has(at)) sketches.push({ number, left: printed.left, top: printed.top, whole, strokes: bare.map(({ box }) => box).filter((box) => isStray(box) && !isLine(box)), hasLetters });
 
       leftovers.push({
         number, left: printed.left, top: printed.top, area: whole, bare, isStray, hasLetters,
         lettered: [...lettered].map(({ box }) => box).filter(isStray),
         images: unknown.filter((box) => !stray.includes(box)),
         plain: (rules ?? []).map(onPage).filter((box) => box.x1 >= box.x0 && box.y1 >= box.y0),
-        // Words the InDesign file has are in the book, however they are printed.
-        said: layout.frames.filter(({ story, page: on }) => on === at - offset && isUnfound(story, on)).map(({ box }) => box),
+        said,
       });
     }
   }
   const tellAs = (kind: string) => ({ number }: Mark): void => {
     if (!pages.has(number)) pages.set(number, kind);
   };
+  // A figure drawn in one place on many pages dresses them, and is apart from what one of them has besides.
+  const placed = new Map<string, Set<number>>();
+  for (const { number, strokes } of sketches) for (const box of strokes) placed.set(placeOf(box), (placed.get(placeOf(box)) ?? new Set()).add(number));
+  const isOften = (box: Box): boolean => placed.get(placeOf(box))!.size >= REPEATED;
+  let known: Map<string, Set<number>> | undefined;
+  /** On which pages shapes of each size are, which few books are asked for. */
+  const sizesOf = (): Map<string, Set<number>> => {
+    if (known) return known;
+    known = new Map();
+    for (const { number, strokes } of sketches) for (const box of strokes) {
+      const name = nameIn(known, sizeOf(box));
+      known.set(name, (known.get(name) ?? new Set()).add(number));
+    }
+    return known;
+  };
+  /** Whether shapes that come again and again stand around words, wherever on their pages those are, as the frame of a card does. */
+  const isFrame = (own: Box[], hasLetters: (box: Box) => boolean): boolean => {
+    const box = own.reduce(around);
+    return own.reduce((sum, one) => sum + areaOf(one), 0) < HOLLOW * areaOf(box) && hasLetters(box) && own.every((one) => sizesOf().get(nameIn(sizesOf(), sizeOf(one)))!.size >= REPEATED);
+  };
+  const figures = new Map<string, Mark[]>();
+  for (const { number, left, top, whole, strokes, hasLetters } of sketches) {
+    const isDrawn = (own: Box[]): boolean => own.length >= DRAWINGS && areaOf(own.reduce(around)) > NOTICED * whole;
+    const [often, own] = [strokes.filter(isOften), strokes.filter((box) => !isOften(box))];
+    if (isDrawn(often) && !isFrame(often, hasLetters)) append(figures, nameIn(figures, placeOf(often.reduce(around))), { number, box: shifted(often.reduce(around), left, top) });
+    if (isDrawn(own) && !isFrame(own, hasLetters)) tellAs("圖形或標誌")({ number, box: own[0]! });
+    // A few paths are each told of by themselves.
+    for (const box of strokes.length < DRAWINGS ? strokes : own.length < DRAWINGS ? own : []) {
+      if (areaOf(box) <= NOTICED * whole) continue;
+      if (areaOf(box) < SMALL * whole) append(alone, nameIn(alone, sizeOf(box)), { number, box: shifted(box, left, top) });
+      else tellAs("圖形或標誌")({ number, box });
+    }
+  }
   const { lettering, slight, ornaments } = await sortLeftovers(leftovers, split, [
     { byName: small, once: ({ number }): void => void pages.set(number, "圖片") },
+    { byName: large, once: ({ number }): void => void pages.set(number, "圖片") },
+    { byName: figures, once: tellAs("圖形或標誌") },
     { byName: alone, once: tellAs("圖形或標誌") },
   ]);
   slight.forEach(tellAs(SLIGHT));
+  const first = print[offset];
+  const isSign = (number: number): boolean => number === first?.number && !first.letters.length && !paragraphs.some(({ page }) => page === 0);
+  const sign = ornaments.find(({ number, box }) => isSign(number) && !pages.has(number) && Math.min(box.x1 - box.x0, box.y1 - box.y0) >= SIGN && areaOf(box) < SMALL * areaOf({ x0: 0, y0: 0, x1: layout.pages[0]!.width, y1: layout.pages[0]!.height }));
+  if (sign) pages.set(sign.number, SLIGHT);
   return {
-    stray: [...pages].sort(([a], [b]) => a - b).map(([number, kind]) => ({ number, kind })),
-    lettering, ornaments,
+    stray: [...pages].sort(([a], [b]) => a - b).map(([number, kind]) => ({ number, kind, ...(kind === SLIGHT && isSign(number) && { isSign: true }) })),
+    lettering, ornaments: sign ? ornaments.filter(({ number }) => number !== sign.number) : ornaments,
   };
 }
 
@@ -339,7 +390,7 @@ export function strayItems(stray: StrayPicture[]): ReportItem[] {
   if (!stray.length) return [];
   return [{
     level: "yellow", code: "pdf-only-picture", message: `PDF 有 ${stray.length} 頁的圖沒有放入 EPUB，請按頁碼核對；如需要，請自行補圖`,
-    detail: stray.map(({ number, kind }) => `PDF 第 ${number} 頁：${kind}`).join("\n"), pages: stray.map(({ number }) => number),
+    detail: stray.map(({ number, kind, isSign }) => `PDF 第 ${number} 頁：${isSign ? "標誌" : kind}`).join("\n"), pages: stray.map(({ number }) => number),
   }];
 }
 

@@ -12,6 +12,7 @@ import { boxesOf } from "./boxes.js";
 import { printedBoxes, type PrintedBox } from "./print-boxes.js";
 import { boxedAmong, partsOf, settleLooseTitles, titleGroups, type BookPart, type TitleGroup } from "./title-groups.js";
 import { LARGER, PROSE, TITLE_CHARS, authorAt, bodyLook, isEntry, isNumber, isTitleStyle, printedContents, suggestTitles, type Entry, type Level, type Titles } from "./headings.js";
+import { chartsIn } from "./charts.js";
 import { diagramsIn, SAID, type Diagram } from "./diagrams.js";
 import { settlePictures } from "./picture-places.js";
 import { pagedContents, type PagedContents } from "./toc.js";
@@ -30,7 +31,7 @@ import { bringHalves, joinSubtitles } from "./subtitles.js";
 import { oversetFrom } from "./overset.js";
 import { markCells, typed as typedRuns, unmarked, writeCharges, writeNumbers } from "./marks.js";
 import { joinBrokenTitles } from "./broken-titles.js";
-import { dropPlainTitles } from "./plain-titles.js";
+import { dropPlainTitles, dropQuotations } from "./plain-titles.js";
 import { settleDividers } from "./dividers.js";
 import { possibleTitles, type PossibleTitles } from "./possible.js";
 import { settleColours } from "./voices.js";
@@ -53,6 +54,7 @@ import { stagesOf, toldByRounds, untilAborted, type Watched } from "./progress.j
 import { settleWordPictures } from "./word-pictures.js";
 import { settleSectionNumbers } from "./section-numbers.js";
 import { settleRepeatedTitles, type RepeatedTitles } from "./repeated-titles.js";
+import { joinCountedTitles, type CountedTitles } from "./counted-titles.js";
 import { settleSignedTitles } from "./signed-titles.js";
 import { SMALL, usualOf, type Usual } from "./setting.js";
 import { PRIVATE, RARE, codeName } from "./signs.js";
@@ -149,6 +151,8 @@ export interface IdmlBook {
   titleGroups: TitleGroup[];
   /** What may be a title and is not sure to be one, for whoever makes the book to say. */
   possible: PossibleTitles[];
+  /** The chapters that print counts by a number under the name of each. */
+  counted?: CountedTitles;
   /** The parts it is in with the chapters of each, none where it has only chapters. */
   parts: BookPart[];
   /** The pictures to cut out of the PDF, by their ids. */
@@ -421,6 +425,10 @@ export async function readIdml({ idml: data, pdf: source, files = [], onPage, si
   next();
   addMasterParts(paragraphs, leftOut, { print, layout, offset: match.offset, body: bodyLook(infosOf(paragraphs)).size });
   if (!isVertical) bringHalves(paragraphs, print, bodyLook(infosOf(paragraphs)).size);
+  for (const para of unprintedTwins(paragraphs, print, match.offset)) {
+    takeOut(paragraphs, para);
+    leave("hidden", [para], para.page);
+  }
   await begin("read-titles");
   const infos = infosOf(paragraphs);
   const body = bodyLook(infos).size;
@@ -429,7 +437,11 @@ export async function readIdml({ idml: data, pdf: source, files = [], onPage, si
   for (const at of paged.labels) paragraphs[at]!.isLabel = true;
   // Names on a picture are read there, and are no titles.
   const matchedAt = new Set(paged.titles.flatMap(({ own }) => own));
-  const diagrams = diagramsIn({ paragraphs, layout, print, offset: match.offset, body: body ?? 10, isVertical, pictures, isOther: (at) => paged.paragraphs.has(at) || paged.labels.has(at) || matchedAt.has(at) }, found);
+  const isPaged = (at: number): boolean => paged.paragraphs.has(at) || paged.labels.has(at) || matchedAt.has(at);
+  const printedText = { paragraphs, layout, print, offset: match.offset, body: body ?? 10, isVertical };
+  const diagrams = diagramsIn({ ...printedText, pictures, isOther: isPaged }, found);
+  const inDiagrams = new Set(diagrams.flatMap(({ words, caption }) => [...words, ...caption]));
+  diagrams.push(...chartsIn({ ...printedText, isOther: (at) => inDiagrams.has(at) || isPaged(at) }, found));
   for (const { picture, box } of diagrams) if (picture) pictures.set(picture, { ...pictures.get(picture)!, box, hasNames: true });
   // One cut out with its labels is in the book after all.
   const skipped = leftOutPictures.filter((one) => {
@@ -443,7 +455,8 @@ export async function readIdml({ idml: data, pdf: source, files = [], onPage, si
   const framed = isVertical ? [] : printedBoxes({ layout, print, offset: match.offset, size: body }, (page) => foundOn(page)?.rules ?? []);
   // A small title within a box is of that, not of the book.
   const boxed = boxedAmong(paragraphs, infos, (runs, isTitle) => boxesOf({ paragraphs, layout, print, grounds, framed, isVertical }, runs, isTitle).made, loose);
-  const plain = dropPlainTitles(infos, paragraphs, onList, joined, loose);
+  const quoted = dropQuotations(infos, onList, joined, loose);
+  const plain = new Set([...quoted, ...dropPlainTitles(infos, paragraphs, onList, joined, loose)]);
   settleLooseTitles(infos, paragraphs, loose, boxed, onList);
   const unproven = joinBrokenTitles({ infos, paragraphs, print, joined, gaps, isVertical }, onList, loose);
   const subtitled = joinSubtitles({ infos, paragraphs, print, joined, gaps, isVertical, contents }, onList, loose, body ?? 10, (at) => boxed.has(at) || noTitles.has(at) || !!paragraphs[at]!.isCaption);
@@ -472,6 +485,7 @@ export async function readIdml({ idml: data, pdf: source, files = [], onPage, si
   let boxedText: Set<BookPara> | undefined;
   const inBoxes = (): Set<BookPara> => (boxedText ??= new Set(boxesOf({ paragraphs, layout, print, grounds, framed, isVertical }, [{ title: null, own: text }], () => false).made.flat()));
   const fontItems = await printFontItems(pdf, drawn, text, body, numberOf);
+  const counted = joinCountedTitles(infos, paragraphs, joined, contents, subtitled);
   const inJoined = new Set([...joined].flat());
   const onDiagrams = new Set(diagrams.flatMap(({ words, caption }) => [...words, ...caption]));
   const isOut = (at: number): boolean => contents.has(at) || imprint.has(at) || inJoined.has(at) || onDiagrams.has(at) || inBoxes().has(paragraphs[at]!);
@@ -506,7 +520,7 @@ export async function readIdml({ idml: data, pdf: source, files = [], onPage, si
   };
   signal?.throwIfAborted();
   const report = [...filePairItems(files), ...differ, ...fileEndItems(paragraphs, infos.map(({ headingLevel }) => headingLevel), files, numberOf), ...oversetItems(overset, numberOf), ...coveredItems(covered, numberOf), ...parted.report, ...unjoinedItems(paragraphs, infos, parted.unseen), ...missingLetters.report, ...blankLines.report, ...dashItems(unsureDashes, stories.notes, titleOver), ...headItems(unsureHeads, numberOf), ...paraItem(moved.map((at) => paragraphs[at]!), [], numberOf, { level: "yellow", code: "contents-order", message: `印刷目次有 ${moved.length} 項的次序和正文不同，EPUB 照正文的次序，請核對` }), ...paraItem(unsureSections.map((at) => paragraphs[at]!), [], numberOf, { level: "yellow", code: "sections-unsure", message: `有 ${unsureSections.length} 行只有數字，像節號，但次序中斷或只有一個，請核對。樣式是標題的仍作標題，其餘作普通一行` }), ...paraItem([...signedTitles].map((at) => paragraphs[at]!), [], numberOf, { level: "yellow", code: "titles-signed", message: `有 ${signedTitles.size} 行在一頁之首，下一行是署名，已當作章內的標題，但不列入目錄，請核對` }), ...paraItem(repeated.flatMap(({ own }) => own.slice(0, EXAMPLES)).map((at) => paragraphs[at]!), [], numberOf, { level: "yellow", code: "titles-inferred", message: `有 ${repeated.length} 組共 ${repeated.reduce((sum, { own }) => sum + own.length, 0)} 行重複用同一種樣式，像小標題，已當作章內的標題，請核對；不是標題的，可以整組改為正文` }), ...typed.report, ...fontItems, ...colourItems, ...numbered, ...words.report, ...adornItems(adorning.map((at) => paragraphs[at]!), numberOf), ...lines, ...linkItems(paragraphs, stories.notes, contents, (para, letters) => numberOfPara(para, (page) => print[nearestPage(print, letters, page + match.offset)]?.number ?? null)), ...privateItems(paragraphs.filter((_, index) => !contents.has(index)), [...stories.notes.values()].flat(), stories.unknownSigns, numberOf), ...contentsItems([...paged.unsure].flatMap((at) => (contents.has(at) ? [] : [paragraphs[at]!.page])), numberOf), ...missedItems(paged.missed.filter(({ targets }) => !targets.some(isTitled)), numberOf), ...sideItems(unsure.filter((page) => paragraphs.some((para, index) => para.page === page && !contents.has(index))), numberOf), ...marginItems(book, contents, numberOf), ...readItems(stories.unread, paragraphs, stories.notes, contents, numberOf), ...unseenItems(paragraphs, [...stories.notes.values()].flat(), gone, print, match.offset, numberOf), ...unsureSignItems(unsureSigns, paragraphs, [...stories.notes.values()].flat(), numberOf), ...compareWithPrint({ ...book, noteTitles: typed.titles }, imprintLines).filter(({ code }) => !differ.length || code !== "pages-unsure")];
-  return { data: idml, files, keptPages: pagesOf([...keptPages]), jacket: jacketTexts(jacket, layout, print.map(({ letters }) => letters)), ...book, typedNotes: typed.typedNotes, partedNotes: typed.parted, typedNumbers: typed.numbers, noteTitles: typed.titles, infos, contents, contentsLevel, listed: onList, named, joined, gaps, titleGroups: titleGroups(infos, paragraphs, joined, sections, signedTitles, repeated), sections, signedTitles, repeated, unproven, subtitled, possible, parts: partsOf(infos, joined, sections), pictures, skipped, ...only, report };
+  return { data: idml, files, keptPages: pagesOf([...keptPages]), jacket: jacketTexts(jacket, layout, print.map(({ letters }) => letters)), ...book, typedNotes: typed.typedNotes, partedNotes: typed.parted, typedNumbers: typed.numbers, noteTitles: typed.titles, infos, contents, contentsLevel, listed: onList, named, joined, gaps, titleGroups: titleGroups(infos, paragraphs, joined, sections, signedTitles, repeated), sections, signedTitles, repeated, unproven, subtitled, possible, counted, parts: partsOf(infos, joined, sections), pictures, skipped, ...only, report };
 }
 
 /** So many titles of a group are told of, as examples. */
@@ -1457,6 +1471,32 @@ function paraItem(own: BookPara[], inNotes: StoryPara[], numberOf: (page: number
     detail: [...own.map((para) => `${excerptOn(numberOf(para.page), para)}${more(para)}`), ...inNotes.map((para) => `註釋：${textOf(para).trim().slice(0, 40)}${more(para)}`)].join("\n"),
     pages: pagesOf(own.flatMap((para) => numberOfPara(para, numberOf) ?? [])),
   }];
+}
+
+/** A name on a picture has no more letters, and one left behind of an older picture is no more pages from it. */
+const [TWIN_LETTERS, TWIN_PAGES] = [16, 2];
+/** What is printed by itself is further from the next letter than so many times the step between its own. */
+const APART = 2;
+/** The short lines in frames of their own among the text that print does not have, where it has the same in such a frame nearby. */
+function unprintedTwins(paragraphs: BookPara[], print: PrintedPage[], offset: number): BookPara[] {
+  const sizes = new Map<string, number>();
+  for (const { story } of paragraphs) sizes.set(story, (sizes.get(story) ?? 0) + 1);
+  const isName = (para: BookPara): boolean => sizes.get(para.story) === 1 && para.table === null && para.inlines.every(({ kind }) => kind === "text") && lettersOf(textOf(para)).length <= TWIN_LETTERS;
+  const names = paragraphs.filter((para) => lettersOf(textOf(para)) && isName(para));
+  const owners = ownersOf(paragraphs, print);
+  /** Whether a page has those letters by themselves where no paragraph is known to have them, as one so short is not always found. */
+  const isThere = (page: number, letters: string): boolean => {
+    const { letters: all = "", x = [], y = [] } = print[page] ?? {};
+    const stepTo = (a: number, b: number): number => (a < 0 || b >= all.length ? Infinity : Math.hypot(x[b]! - x[a]!, y[b]! - y[a]!));
+    for (let at = all.indexOf(letters); at >= 0; at = all.indexOf(letters, at + 1)) {
+      const end = at + letters.length;
+      const room = APART * (letters.length > 1 ? stepTo(at, at + 1) : 10);
+      const isOwned = [...letters].every((_, i) => owners.get(page)?.has(at + i));
+      if (!isOwned && stepTo(at - 1, at) > room && stepTo(end - 1, end) > room) return true;
+    }
+    return false;
+  };
+  return names.filter((para) => !para.place && !para.isPlaced && ![-1, 0, 1].some((by) => isThere(para.page + offset + by, lettersOf(textOf(para)))) && names.some((one) => one !== para && one.place && Math.abs(one.page - para.page) <= TWIN_PAGES && lettersOf(textOf(one)) === lettersOf(textOf(para))));
 }
 
 /** Letters this many times as large as those on either side may be a title that print has as a drawing. */

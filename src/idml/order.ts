@@ -23,6 +23,13 @@ export function byReading(a: Box, b: Box, isVertical: boolean): number {
   return shared > 0.5 * Math.min(a.y1 - a.y0, b.y1 - b.y0) ? a.x0 - b.x0 : a.y0 - b.y0;
 }
 
+/** Which of two pictures is seen first: in rows from the top, each of which begins at the right where text is set vertically. */
+export function byRow(a: Box, b: Box, isVertical: boolean): number {
+  const inRows = byReading(a, b, false);
+  // Those of one row are told apart across the page.
+  return isVertical && Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0) > 0.5 * Math.min(a.y1 - a.y0, b.y1 - b.y0) ? b.x1 - a.x1 : inRows;
+}
+
 /** The part of a frame its text takes, as frames are often drawn far larger; `rise` is how much of its first line's height counts. */
 export function printedBox({ box, paragraphs }: Placed, print: PrintedPage[], rise = 1): Box {
   const spots = paragraphs.flatMap((para) => {
@@ -82,6 +89,8 @@ const isHead = (one: Placed): boolean => isWords(one) && one.paragraphs.length =
  * `isUnsure` tells that some may be either.
  */
 export function inReadingOrder(all: Placed[], print: PrintedPage[], isVertical: boolean): { order: Placed[]; isUnsure: boolean } {
+  // No lines of text lead from one picture to the next.
+  if (all.every(({ paragraphs }) => paragraphs.length > 0 && paragraphs.every(({ isPicture }) => isPicture))) return { order: [...all].sort((a, b) => byRow(a.box, b.box, isVertical)), isUnsure: false };
   const boxes = new Map<Placed, Box>();
   const boxOf = (one: Placed): Box => {
     const known = boxes.get(one) ?? printedBox(one, print);

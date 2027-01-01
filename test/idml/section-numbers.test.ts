@@ -88,7 +88,9 @@ describe("numbers alone over the sections of a chapter", () => {
 
   it("are one after another though a question is under some of them, where they are far larger than the text", async () => {
     const pages = (mark: string): string[][] => ["山谷的燈", "渡口與漁網", "石塔之夜", "牧人的歌", "燈塔守望"].map((name, i) => [`#${name}`, `${mark}${i + 1}`, i === 2 ? "鐘聲為甚麼停了？" : LINES[i % 3]!]);
-    expect([(await make(pages("!"))).read.sections.size, (await make(pages("@"))).read.sections.size]).toEqual([5, 2]);
+    const { read } = await make(pages("!"));
+    // One right under the name of each chapter, they are what the chapters are counted by.
+    expect([read.sections.size, read.counted!.titles.size, (await make(pages("@"))).read.sections.size]).toEqual([0, 5, 2]);
   });
 
   it("leave those with names as they are, though bare ones of the next chapter go on from them", async () => {

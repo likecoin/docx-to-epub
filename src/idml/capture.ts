@@ -417,15 +417,15 @@ export async function picturesOn(book: IdmlBook, pdf: PdfSource, number: number)
 const cuts = new WeakMap<IdmlBook, Map<string, Promise<Cut>>>();
 
 /** Cuts what is in a box, a picture unless `kind` tells otherwise, from the top left of the PDF's page, out of the page as it is drawn, or gives what was cut before. */
-export function cutter(book: IdmlBook, pdf: PdfSource, processor: ImageProcessor): (number: number, box: Box, without?: Without, kind?: Kind) => Promise<Cut> {
+export function cutter(book: IdmlBook, pdf: PdfSource, processor: ImageProcessor): (number: number, box: Box, without?: Without, kind?: Kind, marks?: Box[]) => Promise<Cut> {
   const cut = pieceCutter(book, pdf, processor);
-  return (number, box, without, kind) => cut([{ number, box }], without, kind);
+  return (number, box, without, kind, marks) => cut([{ number, box, marks }], without, kind);
 }
 
 /** The same for what may be on two pages, whose pieces go side by side. */
 export function pieceCutter(book: IdmlBook, pdf: PdfSource, processor: ImageProcessor): (pieces: Piece[], without?: Without, kind?: Kind) => Promise<Cut> {
   const cut = pageCutter(book, pdf, processor);
-  return (pieces, without, kind = "picture") => remembered(cuts, book, [...pieces.flatMap(({ number, box }) => [number, box.x0, box.y0, box.x1, box.y1]), without, kind].join(), () => cut(pieces, without, kind));
+  return (pieces, without, kind = "picture") => remembered(cuts, book, [...pieces.flatMap(({ number, box, marks = [] }) => [number, ...[box, ...marks].flatMap(({ x0, y0, x1, y1 }) => [x0, y0, x1, y1]), ";"]), without, kind].join(), () => cut(pieces, without, kind));
 }
 
 /** So many of the letters in a picture, and so much of them all, lying on one side tell that the whole of it does. */
@@ -472,6 +472,8 @@ export function lyingItems(book: IdmlBook): ReportItem[] {
 
 /** How far the ink of a line may reach beyond its middle, in points, and where it runs over an image, whose own edge may be beside it. */
 const [AROUND, AROUND_OVER] = [1, 0.5];
+/** A line of the page that is as long as this share of it parts the text from its edge. */
+const RUNS = 0.6;
 /** The lines of a page that others have at the same place, but for those of an image: one that runs on past every image it is on, or as far as `trim`, the page itself, is of the page. */
 function linesOf({ running }: IdmlBook, found: PdfPictures | null | undefined, view: number[], trim: Box): Box[] {
   const images = (found?.images ?? []).map((one) => fromPdf(one, view));
@@ -484,7 +486,14 @@ function linesOf({ running }: IdmlBook, found: PdfPictures | null | undefined, v
     if (!running.has(spotOf(one)) && isSide(line)) return [];
     const over = images.filter((image) => overlap(image, grown(line, AROUND)) > 0);
     const isPast = (side: "x" | "y", image: Box): boolean => line[`${side}0`] < Math.max(image[`${side}0`] - AROUND, trim[`${side}0`] + AROUND) && line[`${side}1`] > Math.min(image[`${side}1`] + AROUND, trim[`${side}1`] - AROUND);
-    const runsOn = over.every((image) => isPast(isAcross(line) ? "x" : "y", image));
+    // A picture over it may have it drawn in pieces.
+    const [way, other] = isAcross(line) ? ["x", "y"] as const : ["y", "x"] as const;
+    const all = own.map((piece) => fromPdf(piece, view)).filter((piece) => isAcross(piece) === isAcross(line) && Math.abs(piece[`${other}0`] - line[`${other}0`]) <= HAIR).reduce(around, line);
+    const isLong = all[`${way}1`] - all[`${way}0`] >= RUNS * (trim[`${way}1`] - trim[`${way}0`]);
+    /** Whether one most of the page long goes through a picture, be it from edge to edge of that. */
+    const isThrough = (image: Box): boolean => isLong && line[`${other}0`] > image[`${other}0`] + THIN_MARK && line[`${other}1`] < image[`${other}1`] - THIN_MARK
+      && all[`${way}0`] <= image[`${way}0`] + AROUND && all[`${way}1`] >= image[`${way}1`] - AROUND;
+    const runsOn = over.every((image) => isPast(way, image) || isThrough(image));
     return runsOn ? [grown(line, over.length ? AROUND_OVER : AROUND)] : [];
   });
   // Nothing of a picture is between two that run side by side.
@@ -500,6 +509,61 @@ const inPixels = (box: Box, scale: number): Box => {
   const { x0, y0, x1, y1 } = scaled(box, scale);
   return { x0: Math.floor(x0), y0: Math.floor(y0), x1: Math.ceil(x1), y1: Math.ceil(y1) };
 };
+
+/** What is on either side of a mark is one ground where no channel of it differs by more. */
+const ONE_GROUND = 12;
+/** A line with the room around it is no thicker, in points. */
+const THIN_MARK = 4;
+/** The pixels of a mark by the lines across its shorter side, each of which goes from the ground on one side of it to that on the other. */
+function acrossMark({ data, width, height }: Raster, box: Box): Box & { from: number; to: number; low: number; high: number; at: (along: number, across: number) => number; isFar: (one: number, other: number) => boolean } {
+  const [x0, y0, x1, y1] = [Math.max(1, Math.floor(box.x0)), Math.max(1, Math.floor(box.y0)), Math.min(width - 2, Math.ceil(box.x1)), Math.min(height - 2, Math.ceil(box.y1))];
+  const isUp = y1 - y0 > x1 - x0;
+  const at = (along: number, across: number): number => (isUp ? along * width + across : across * width + along) * 4;
+  const [from, to, low, high] = isUp ? [y0, y1, x0 - 1, x1 + 1] : [x0, x1, y0 - 1, y1 + 1];
+  return { x0, y0, x1, y1, from, to, low, high, at, isFar: (one, other) => [0, 1, 2].some((c) => Math.abs(data[one + c]! - data[other + c]!) > ONE_GROUND) };
+}
+/** Covers a mark on a page with the ground beside it: line by line across its shorter side where both ends of a line are on one ground, and then, but for a `thin` one, whatever stands free within it, as a letter beside a drawing does. Set on the raster. */
+export function coverUp(raster: Raster, box: Box, thin = 0): void {
+  const { data, width } = raster;
+  const { x0, y0, x1, y1, from, to, low, high, at, isFar } = acrossMark(raster, box);
+  let ground = -1;
+  for (let along = from; along <= to; along += 1) {
+    const first = at(along, low);
+    if (isFar(first, at(along, high))) continue;
+    for (let across = low + 1; across < high; across += 1) data.copyWithin(at(along, across), first, first + 4);
+    if (ground < 0 || data[first]! > data[ground]!) ground = first;
+  }
+  if (ground < 0 || Math.min(x1 - x0, y1 - y0) <= thin) return;
+  const seen = new Set<number>();
+  for (let y = y0; y <= y1; y += 1) for (let x = x0; x <= x1; x += 1) {
+    if (seen.has(y * width + x) || !isFar((y * width + x) * 4, ground)) continue;
+    const piece = [y * width + x];
+    seen.add(piece[0]!);
+    let isFree = true;
+    for (const own of piece) {
+      const [left, top] = [own % width, Math.floor(own / width)];
+      if (left <= x0 || left >= x1 || top <= y0 || top >= y1) { isFree = false; continue; }
+      for (const next of [own - 1, own + 1, own - width, own + width]) {
+        if (seen.has(next) || !isFar(next * 4, ground)) continue;
+        seen.add(next);
+        piece.push(next);
+      }
+    }
+    if (isFree) for (const own of piece) data.copyWithin(own * 4, ground, ground + 4);
+  }
+}
+
+/** Whether a line of the page is drawn over what a picture has there: most of where its two sides are alike, what is between them is not. */
+export function isSeenOver(raster: Raster, box: Box): boolean {
+  const { from, to, low, high, at, isFar } = acrossMark(raster, box);
+  let [alike, seen] = [0, 0];
+  for (let along = from; along <= to; along += 1) {
+    if (isFar(at(along, low), at(along, high))) continue;
+    alike += 1;
+    for (let across = low + 1; across < high; across += 1) if (isFar(at(along, low), at(along, across))) { seen += 1; break; }
+  }
+  return seen > alike / 2;
+}
 
 function pageCutter(book: IdmlBook, pdf: PdfSource, processor: ImageProcessor): (pieces: Piece[], without?: Without, kind?: Kind) => Promise<Cut> {
   const { print, layout } = book;
@@ -555,7 +619,14 @@ function pageCutter(book: IdmlBook, pdf: PdfSource, processor: ImageProcessor): 
     const drawnAt = async (by: number): Promise<Raster> => {
       if (pieces.length === 1) {
         const at = scaled(box, by);
-        const page = await draw(number, by, without);
+        // A line under the ground of the page is not seen, and covering it would cut through what is drawn there.
+        const isOver = (page: Raster, mark: Box): boolean => Math.min(mark.x1 - mark.x0, mark.y1 - mark.y0) > THIN_MARK || isSeenOver(page, scaled(mark, by));
+        const drawn = await draw(number, by, without);
+        const marks = (kind === "page" ? pieces[0]!.marks ?? [] : kind === "table" ? [] : running[0]!).filter((mark) => isOver(drawn, mark));
+        // The lines of a form may be at one place on many pages, and are its own.
+        // The page is kept as it is for what else is cut out of it.
+        const page = marks.length ? { ...drawn, data: drawn.data.slice() } : drawn;
+        for (const mark of marks) coverUp(page, scaled(mark, by), THIN_MARK * by);
         if (kind === "page") return cropped(page, at);
         return (isDrawn ? drawingIn : pictureIn)(page, at, trimOf(number, by), by, running[0]!.map((one) => inPixels(one, by)));
       }
@@ -599,6 +670,8 @@ const OUT = 0.8;
 export interface Piece {
   number: number;
   box: Box;
+  /** What of the book is on the page, as its folio, which a picture of the whole goes without. */
+  marks?: Box[];
 }
 
 /** Where the PDF has a picture, which it may have in halves on two pages, from left to right. */

@@ -306,6 +306,26 @@ describe("what a designed page has beside a title of one line", () => {
 
 });
 
+describe("the number of a chapter on a page that opens it", () => {
+  const shapes = { 1: [drawing(100, 200, 300, 400)] };
+  const numbered = (lines: Line[], title = "第三部　山谷"): ReturnType<typeof make> => make({ title, lines, images: shapes });
+
+  it("is found with its name where print has the two the other way round", async () => {
+    const { built, html } = await numbered([[150, 100, "山谷"], [150, 140, "第三部"]]);
+    expect(built.report.find(({ code }) => code === "opener-pages")?.pages).toEqual([1]);
+    expect(html.join("")).toContain('alt="第三部　山谷"');
+  });
+
+  it("is seen there, and is no part of what is read out nor lost from the contents", async () => {
+    const both = { pages: 2, styles, stories: { body: para("7", { style: "title", size: 48 }) + para("山谷", { style: "title", size: 20 }) + para(BODY), rest: para(NEXT) }, items: [{ page: 0, story: "body", box: [40, 60, 360, 540] }, { page: 1, story: "rest", box: [40, 60, 360, 540] }] satisfies ItemSpec[] };
+    const pdf = (): PdfSource => printed([[[60, 100, "7"], [150, 100, "山谷"], [40, 440, BODY]], [[40, 80, NEXT]]], shapes);
+    const roles = { "7": "h1", 山谷: "h1" } as const;
+    const text = await build(both, pdf(), roles, { options: { hasTextOpeners: true } });
+    expect(text.built.report.find(({ code }) => code === "conservation-failed")).toBeUndefined();
+    expect(text.built.contents[0]!.title).toMatch(/7.*山谷/);
+  });
+});
+
 describe("a title set wide by spaces", () => {
   it("is without them in the contents, in what is not seen and in what is read out, but as it is on a page of text", async () => {
     const title = "山 谷 篇";

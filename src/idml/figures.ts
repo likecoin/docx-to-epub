@@ -68,18 +68,37 @@ export const PARTED = "<!-- parted -->";
 const PAIRS = [["上", "下"], ["左", "右"], ["前", "後"], ["前", "后"]] as const;
 const isInOrder = (heads: string[]): boolean => PAIRS.every(([one, other]) => { const [first, second] = [one, other].map((sign) => heads.findIndex((head) => head.includes(sign))) as [number, number]; return first < 0 || second < 0 || first <= second; });
 
+/** A caption that tells of a picture on another page, as 前頁｜. */
+const OTHER_PAGE = /^[前後后左右對对上下]{1,2}[頁页]/;
+/** Who took the pictures, or where they are from. */
+const CREDIT = /^(?:photos?\s*(?:credits?|by|courtesy)\b|credits?\s*[:：]|©|(?:攝影|摄影|圖片|图片|照片|相片)(?:來源|来源|提供|鳴謝|鸣谢|版權|版权)?\s*[:：｜|])/i;
+
 /** Puts what each line of a caption says of one of the pictures above it, by its place on the page, right after that one. */
 export function pairCaptions(pages: { parts: string[] }[]): void {
   for (const { parts } of pages) {
     for (let at = 0; at < parts.length; at += 1) {
       let from = at;
       while (isPicture(parts[from])) from += 1;
-      const count = from - at;
       let end = from;
       while (isCaption(parts[end])) end += 1;
-      const lines = parts.slice(from, end);
-      const starts = lines.flatMap((line, i) => (POSITION.test(plainCaption(line)) ? [i] : []));
-      if (count > 1 && starts[0] === 0 && starts.length === count && isInOrder(starts.map((i) => POSITION.exec(plainCaption(lines[i]!))![0]))) parts.splice(at, end - at, ...parts.slice(at, from).flatMap((picture, i) => [picture, ...lines.slice(starts[i], starts[i + 1])]));
+      const lines = parts.slice(from, end).map((html) => ({ html, said: plainCaption(html) }));
+      const starts = lines.flatMap(({ said }, i) => (POSITION.test(said) ? [i] : []));
+      const heads = starts.map((i) => POSITION.exec(lines[i]!.said)![0]);
+      // Those on the pages before stand apart from it, and are told of first.
+      let first = at;
+      const pictures = parts.slice(at, from);
+      while (pictures.length && OTHER_PAGE.test(heads[0] ?? "") && pictures.length < starts.length && first > 0 && (parts[first - 1] === PARTED || isPicture(parts[first - 1]))) {
+        first -= 1;
+        if (parts[first] !== PARTED) pictures.unshift(parts[first]!);
+      }
+      if (pictures.length > 1 && starts[0] === 0 && starts.length === pictures.length && isInOrder(heads)) {
+        // One credit after all of them is of them all.
+        const credit = lines.findIndex(({ said }) => CREDIT.test(said));
+        const all = credit > starts.at(-1)! ? credit : lines.length;
+        const paired = [...pictures.flatMap((picture, i) => [picture, ...lines.slice(starts[i], Math.min(all, starts[i + 1] ?? all)).map(({ html }) => html)]), ...(all < lines.length ? [PARTED, ...lines.slice(all).map(({ html }) => html)] : [])];
+        parts.splice(first, end - first, ...paired);
+        end = first + paired.length;
+      }
       at = Math.max(at, end - 1);
     }
   }

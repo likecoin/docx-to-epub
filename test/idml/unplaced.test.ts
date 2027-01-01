@@ -81,3 +81,56 @@ describe("a picture in a box that is not in the book", () => {
     expect(report.find(({ code }) => code === "picture-words-left")).toMatchObject({ level: "yellow", pages: [1], detail: "PDF 第 1 頁：圖內 3 段文字，圖說「毒蛇的身體構造」" });
   });
 });
+
+describe("the name of a picture that is not in the book", () => {
+  const styles = ["標題1", "caption"].map((name) => `<ParagraphStyle Self="ParagraphStyle/${name}" Name="${name}" PointSize="${name === "標題1" ? 20 : 7}"/>`).join("");
+  const LONG = LINES.join("").repeat(4);
+  const book = (own: string, print: [number, number, string][]) => make([
+    { story: para("第一章　山谷", { style: "標題1", size: 20 }) + own, print: [[40, 80, "第一章　山谷"], ...print] },
+    { story: para(NAME[0], { style: "caption", size: 7 }) + para(`第二天，${LINES[2]}`), print: [[40, 300, NAME[0]], [40, 500, `第二天，${LINES[2]}`]] },
+    { story: para("第二章　湖邊", { style: "標題1", size: 20 }) + para(LONG), print: [[40, 80, "第二章　湖邊"], plain(LONG, 2)] },
+  ], {
+    isThread: true, styles, items: [{ page: 0, box: [40, 300, 200, 400], file: "bridge.jpg" }],
+    images: { 1: [{ box: [40, 300, 200, 400], size: [800, 500] }], 2: [{ box: [40, 180, 200, 290], size: [800, 550] }] } as never,
+  });
+  const order = (html: string, ...all: string[]): number[] => all.map((one) => html.indexOf(one));
+
+  it("is not left under another, which goes before the text it was after", async () => {
+    const { html, report, css } = await book(para(`那一年，${LINES[1]}`), [[40, 110, `那一年，${LINES[1]}`]]);
+    expect(report.find(({ code }) => code === "picture-words-left")).toMatchObject({ detail: expect.stringContaining(NAME[0]) });
+    const at = order(html, "<img ", "那一年", NAME[0], "第二天");
+    expect(at).toEqual([...at].sort((a, b) => a - b));
+    expect(at[0]).toBeGreaterThan(0);
+    // The one that is there has no caption, and is no higher than a page.
+    expect(css).toContain(".align-center > img, div.photo > p > img.fit { max-height: 90vh;");
+  });
+
+  it("comes after the next of the text where nothing but a title is over that one", async () => {
+    const { html } = await book("", []);
+    const at = order(html, "<img ", "第二天", NAME[0]);
+    expect(at).toEqual([...at].sort((a, b) => a - b));
+    expect(at[0]).toBeGreaterThan(0);
+  });
+});
+
+describe("a name that an older picture left behind in the text", () => {
+  const frame = (story: string): string => `<TextFrame Self="f-${story}" ParentStory="${story}" ContentType="TextType"><Properties/><AnchoredObjectSetting AnchoredPosition="Anchored"/></TextFrame>`;
+  const read = async (name: string, isPrinted = false) => {
+    const { html, read: { leftOut } } = await make([
+      { story: para(`<Content>${LINES[0]}</Content>${frame("old")}`) + para(LINES[1]), print: [plain(LINES[0]), ...(isPrinted ? [[200, 400, name] as [number, number, string]] : []), plain(LINES[1], 1)] },
+      { story: para(`<Content>${LINES[2]}</Content>${frame("new")}`) + para(LINES[3]), print: [plain(LINES[2]), [200, 400, "毒腺"], plain(LINES[3], 1)] },
+      // The text runs on through so many pages that it is the flow of the book.
+      ...[4, 5, 6, 7].map((i) => ({ story: para(`第${i}天，${LINES[0]}`), print: [plain(`第${i}天，${LINES[0]}`)] })),
+    ], { isThread: true, stories: { old: para(name), new: para("毒腺") } });
+    return { times: html.split(name).length - 1, leftOut };
+  };
+
+  it("is left out where print has it only on the one nearby, and stays where nothing else says it", async () => {
+    const { times, leftOut } = await read("毒腺");
+    expect(times).toBe(1);
+    expect(leftOut).toContainEqual(expect.objectContaining({ reason: "hidden", text: "毒腺" }));
+    expect((await read("毒牙")).times).toBe(1);
+    // Print has both, however short they are to be found.
+    expect((await read("毒腺", true)).times).toBe(2);
+  });
+});
