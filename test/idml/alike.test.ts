@@ -9,7 +9,7 @@ import { nodeImageProcessor } from "../../src/image/node.js";
 import type { Box } from "../../src/idml/types.js";
 import type { PictureJudgement } from "../../src/rules/index.js";
 import type { PdfSource } from "../../src/tables/pdf.js";
-import { fakePdf, makeIdml, para, type ItemSpec } from "../helpers/make-idml.js";
+import { fakePdf, makeIdml, paintedRender, para, type ItemSpec } from "../helpers/make-idml.js";
 
 const meta = { title: "測試書", author: "作者" } as Parameters<typeof buildIdmlWith>[0]["meta"];
 const LINE = "晨霧籠罩山谷，牧人趕着羊群慢慢走過村口的老木橋，孩子圍坐在樹下聽老人說故事，黃昏時分傳來悠長的鐘聲。";
@@ -103,6 +103,22 @@ describe("a picture shown on several pages", () => {
     }
     // All may well keep a code to scan.
     expect((await build(await make({ box: [0, 440, 120, 570] }), { 1: "logo", 3: "photo", 5: "logo", 7: "plate" })).counts).toMatchObject({ pictures: 4 });
+  });
+
+  it("is told of in green where it is a small mark that the other pages have for an ornament, though a model was asked about one of them", async () => {
+    const one = async (isOpener: boolean) => {
+      const made = await make({ box: [0, 440, 120, 570], isOpener });
+      made.pdf.render = made.pdf.renderWithout = paint;
+      return build(made, { 1: "logo" });
+    };
+    // In two colours, as a photo would be kept.
+    const paint = paintedRender((x) => (x < 60 ? [90, 90, 90] : [200, 200, 200]));
+    // At the opening of a chapter it may well belong there.
+    expect(find(await one(true), "pictures-repeated")).toMatchObject({ level: "yellow", pages: [1] });
+    const known = await one(false);
+    expect(known.counts).toMatchObject({ pictures: 0 });
+    expect(find(known, "repeated-decoration")).toMatchObject({ level: "green", message: "有 1 個圖案在其他頁的同一位置重複出現，並已當作裝飾，所以沒有放入 EPUB", pages: [1] });
+    expect(find(known, "pictures-repeated")).toBeUndefined();
   });
 
   it("is no mark where it is large, on few pages, or in another place on one, but is at the outer side of each", async () => {

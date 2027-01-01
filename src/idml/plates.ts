@@ -12,7 +12,7 @@ import { isLetteringAt } from "./lettering.js";
 import { originsOf, type Origin } from "./origins.js";
 import { PROBE_MIN, hiddenIn, lettersOf, ownersOf, printedPage } from "./print.js";
 import { CUT, wordsOn } from "./openers.js";
-import { withoutDress } from "./dress.js";
+import { withoutDress, type Dress } from "./dress.js";
 import { asOne, lappedIn, photographIn, unframed } from "./lapped.js";
 import { overruled as overrule } from "./overruled.js";
 import { ARROWS, byReading, byRow } from "./order.js";
@@ -213,6 +213,8 @@ export async function cutPlates(book: IdmlBook, pdf: PdfSource, processor: Image
   /** Those that a model chose. */
   const paleChosen: Row[] = [];
   const repeated: Row[] = [];
+  /** Those that other pages have for decoration already, which nobody need look at. */
+  const repeatedKnown: Row[] = [];
   const low: Row[] = [];
   const lapped: number[] = [];
   const mixed: { number: number; both: number[] }[] = [];
@@ -255,7 +257,7 @@ export async function cutPlates(book: IdmlBook, pdf: PdfSource, processor: Image
   /** What is in the book on a page before any is cut out here. */
   const shownOn = (number: number): Mark[] => [...(known.tables ?? []).map((one) => printedAt(book, one)), ...(known.whole ?? [])].filter((one) => one.number === number);
   const dressed = await withoutDress(book, pdf, agreedOn);
-  const wasRepeated = (number: number, id: string): boolean => dressed.gone.some((one) => one.number === number && one.id === id);
+  const repeatedAs = (number: number, id: string): Dress | undefined => dressed.gone.find((one) => one.number === number && one.id === id);
   const { judged: same, kept: againstReply } = await overrule(book, pdf, dressed.judged, ({ number }, { box, isTaken }) => isTaken || isWithin({ number, box }, shownOn(number)));
   /** Tells of those kept against what a model says of them, once they are in the book. */
   const noteKept = (page: PageCandidates, ids: string[]): void => {
@@ -827,6 +829,8 @@ export async function cutPlates(book: IdmlBook, pdf: PdfSource, processor: Image
       const words = candidates.filter((one) => one.kind === "text" && overlap(one.box, box) > 0.5 * areaOf(one.box)).flatMap((one) => one.paragraphs.map((index) => paragraphs[index]!));
       if (!words.some((para) => boxed().has(para))) backed.push({ numbers: [number], text: excerpt(textOf(words[0]!).trim()) });
     }
+    // What stands with a title alone on its page is seldom there for nothing.
+    const isOpener = halves.some(isOpenerAt);
     for (const id of result.decoration) {
       const one = byId.get(id)!;
       // A spread offered whole and by its pages is one thing, and so is what was cut out with its names already.
@@ -834,12 +838,11 @@ export async function cutPlates(book: IdmlBook, pdf: PdfSource, processor: Image
       // Told of as lettering.
       if (!one.image && isLetteringAt(one.box, lines)) continue;
       // A speck that is drawn on page after page is told of with the others.
-      if (wasRepeated(number, id) && (one.kind === "picture" || one.share >= SPECK)) note(repeated, offered, [id], `約佔版面 ${Math.round(one.share * 100)}%`);
+      const again = repeatedAs(number, id);
+      if (again && (one.kind === "picture" || one.share >= SPECK)) note(again.isKnown && !isOpener ? repeatedKnown : repeated, offered, [id], `約佔版面 ${Math.round(one.share * 100)}%`);
       else if (one.share >= NOTICED) note(decoration.large, offered, [id], `約佔版面 ${Math.round(one.share * 100)}%`);
       else decoration.small.push(number);
     }
-    // What stands with a title alone on its page is seldom there for nothing.
-    const isOpener = halves.some(isOpenerAt);
     const hasOwn = [...book.pictures.values()].some(({ pages }) => halves.some(({ at }) => pages.includes(at)));
     if (isOpener && !hasOwn && decoration.small.length > small && plates.length + noted === told) decoration.openers.push({ numbers: [number], text: "章名頁" });
   }
@@ -881,6 +884,7 @@ export async function cutPlates(book: IdmlBook, pdf: PdfSource, processor: Image
   add("green", "pictures-pale", `有 ${pale.length} 幅淡色的圖是襯底（在正文後面，或鋪滿沒有正文的頁），沒有放入 EPUB；如需要，請自行補圖`, pale);
   add("yellow", "pictures-pale-chosen", `有 ${paleChosen.length} 幅淡色的圖 AI 認為是圖片，但看來是襯底（在正文後面，或鋪滿沒有正文的頁），沒有放入 EPUB，請按頁碼核對；如需要，請自行補圖`, paleChosen);
   add("yellow", "pictures-repeated", `有 ${repeated.length} 個圖案 AI 認為是圖片，但在其他頁的同一位置重複出現，已當作裝飾，沒有放入 EPUB，請按頁碼核對；如需要，請自行補圖`, repeated);
+  add("green", "repeated-decoration", `有 ${repeatedKnown.length} 個圖案在其他頁的同一位置重複出現，並已當作裝飾，所以沒有放入 EPUB`, repeatedKnown);
   add("yellow", "pictures-unsure", `有 ${unsure.length} 個圖片沒有放入 EPUB，請按頁碼核對；如需要，請自行補圖`, unsure);
   add("yellow", "pictures-decoration", `AI 認為有 ${decoration.large.length} 個較大的圖案是裝飾，沒有放入 EPUB，請按頁碼核對`, decoration.large);
   add("yellow", "decoration-words", `有 ${wordy.length} 頁的圖案被 AI 當作裝飾，沒有放入 EPUB，但圖中有字，請核對；如需要，請自行補上`, wordy);
