@@ -42,8 +42,9 @@ function gapTo(text: Box, box: Box): number | null {
   return Math.max(text.y0 - box.y1, box.y0 - text.y1);
 }
 
-/** What stays in the text of the pictures of a page that are not in the book, `inBook` being what is; `titles` and what is in `taken` are words of something else. */
-export function unplacedOn({ number, candidates }: PageCandidates, paragraphs: BookPara[], inBook: Mark[], titles: ReadonlySet<number>, taken: ReadonlySet<number>, body: number): Unplaced[] {
+/** What stays in the text of the pictures of a page that are not in the book, `inBook` being what is; `titles` and what is in `taken` are words of something else, and the printed list of contents, `listed`, never goes into the text. */
+export function unplacedOn({ number, candidates: onPage }: PageCandidates, paragraphs: BookPara[], inBook: Mark[], titles: ReadonlySet<number>, taken: ReadonlySet<number>, body: number, listed: ReadonlySet<number> = new Set()): Unplaced[] {
+  const candidates = onPage.filter(({ kind, paragraphs: own }) => kind !== "text" || !own.length || !own.every((index) => listed.has(index)));
   const isThere = ({ box, isTaken }: Candidate): boolean => isTaken || isWithin({ number, box }, inBook);
   const all = candidates.filter(({ kind, share }) => (kind === "picture" || kind === "drawing") && share < GROUND);
   const [there, left] = [all.filter(isThere), all.filter((one) => !isThere(one) && Math.min(one.box.x1 - one.box.x0, one.box.y1 - one.box.y0) >= LEAST)];
@@ -85,7 +86,7 @@ export async function unplacedWords(book: IdmlBook, pdf: PdfSource, numbers: num
   const others = new Set([...taken, ...imprintOf(book)]);
   // Where no text is, none is left of a picture.
   const written = new Set(book.paragraphs.flatMap((para) => (textOf(para).trim() ? [book.print[para.page + book.match.offset]?.number] : [])));
-  for (const number of numbers.filter((one) => written.has(one))) out.push(...unplacedOn(await candidatesOn(book, pdf, number), book.paragraphs, inBook, titles, others, book.usual.size));
+  for (const number of numbers.filter((one) => written.has(one))) out.push(...unplacedOn(await candidatesOn(book, pdf, number), book.paragraphs, inBook, titles, others, book.usual.size, book.contents));
   return out;
 }
 

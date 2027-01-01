@@ -18,12 +18,23 @@ export const titleText = ({ infos, gaps, counted }: Pick<IdmlBook, "infos" | "ga
 /** An entry whose number says no more, as 14 山谷, called what it is. */
 const withUnit = (entry: string): string => entry.replace(/^\s*([\d〇零一二三四五六七八九十百]+)[\s、.．:：]+/, "第 $1 章　");
 
+/** What marks and spaces part in a title, as its name and its author. */
+const partsOf = (text: string): string[] => text.split(/[\s\p{P}\p{S}]+/u).map(lettersOf).filter(Boolean);
+/** Whether two titles of the same letters have them in parts that are only set the other way round, a number before them being no part. */
+function isSameInParts(...titles: [string, string]): boolean {
+  const [one, other] = titles.map((title) => nameAfterNumber(title) || title) as [string, string];
+  const [a, b] = [lettersOf(one), lettersOf(other)];
+  return partsOf(one).every((part) => b.includes(part)) || partsOf(other).every((part) => a.includes(part)) || (a + a).includes(b);
+}
+
 /** The chapters that the printed list of contents numbers and no title of the book is, as print may set a name in a way that none was seen. `titles` are the paragraphs of each. */
 export function unmatchedItems(book: Book, titles: number[][]): ReportItem[] {
   const { infos, contents } = book;
   const texts = titles.map((own) => titleText(book, own));
   const names = texts.map(lettersOf);
-  const keys = new Set(names.map(sortedLetters));
+  /** The titles by their letters in a fixed order. */
+  const keys = new Map<string, string[]>();
+  texts.forEach((title, i) => append(keys, sortedLetters(names[i]!), title));
   /** A line without what is told as its name, which leaves its number. */
   const numbered = (text: string): { text: string; name: string; number: string } => {
     const name = lettersOf(nameAfterNumber(text));
@@ -41,12 +52,13 @@ export function unmatchedItems(book: Book, titles: number[][]): ReportItem[] {
     const entry = numbered(withoutFolio(line).trim());
     const all = entry.number + entry.name;
     // Either may say more than the other, as who wrote it, and in another order.
-    const isFound = entry.name.length < 2 || keys.has(sortedLetters(all)) || keys.has(sortedLetters(entry.name)) || names.some((title) => title.includes(entry.name) || (title.length > 1 && all.includes(title)));
+    const alike = [entry.text, nameAfterNumber(entry.text)].flatMap((own) => (keys.get(sortedLetters(lettersOf(own))) ?? []).map((title) => ({ own, title })));
+    const isFound = entry.name.length < 2 || alike.some(({ own, title }) => isSameInParts(own, title)) || names.some((title) => title.includes(entry.name) || (title.length > 1 && all.includes(title)));
     if (isFound) return [];
     const signed = signedEntry(entry.text);
     if (signed && firstWords.get(nameAfterNumber(signed.title) || signed.title)?.some((title) => isNamedBeside(book, title, signed.author))) return [];
     // One of its number that shares most of its letters is the same, written another way.
-    const other = others.find(({ name, number }) => number === entry.number && [...entry.name].filter((letter) => name.includes(letter)).length * 2 >= entry.name.length);
+    const other = alike.length ? { text: alike[0]!.title } : others.find(({ name, number }) => number === entry.number && [...entry.name].filter((letter) => name.includes(letter)).length * 2 >= entry.name.length);
     return [{ number: pageIn(book, index), said: other ? `${excerpt(entry.text)}，正文是${excerpt(other.text)}` : excerpt(withUnit(entry.text)), isLost: !other }];
   }));
   const [lost, differing] = [missed.filter(({ isLost }) => isLost), missed.filter(({ isLost }) => !isLost)];

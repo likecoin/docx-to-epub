@@ -80,6 +80,23 @@ describe("what the list of contents says", () => {
     expect(report.find(({ code }) => code === "contents-differs")).toMatchObject({ level: "yellow", detail: "PDF 第 1 頁「2 沉睡的鐘聲」，正文是「2 睡的鐘聲」" });
     expect(report.map(({ code }) => code)).not.toContain("contents-unmatched");
   });
+
+  const differing = async (listed: string, title: string): Promise<string | undefined> => {
+    const { report } = await make([contents("1 山谷 2", `${listed} 3`, "3 細雨 4"), chapter("1 山谷", LINES[0]), chapter(title, LINES[1]), chapter("3 細雨", LINES[2])]);
+    expect(report.map(({ code }) => code)).not.toContain("contents-unmatched");
+    return report.find(({ code }) => code === "contents-differs")?.detail;
+  };
+  it("is told of where the book has the same letters in another order", async () => {
+    expect(await differing("2 鐘聲的漁網故事", "2 鐘聲漁網的故事")).toBe("PDF 第 1 頁「2 鐘聲的漁網故事」，正文是「2 鐘聲漁網的故事」");
+    expect(await differing("二 、 鐘聲的漁網故事", "二、鐘聲漁網的故事")).toContain("正文是「二、鐘聲漁網的故事」");
+  });
+  it.each([
+    ["spaces", "2 鐘聲 漁網的故事", "2 鐘聲漁網的故事"],
+    ["marks", "2 鐘聲：漁網的故事", "2 鐘聲──漁網的故事"],
+    ["the order of its parts", "2 漁網的故事　鐘聲", "2 鐘聲：漁網的故事"],
+    ["the order of two languages", "2 鐘聲 Bell", "2 Bell 鐘聲"],
+    ["the order of what is right after the number", "第二章鐘聲 Bell", "第二章Bell 鐘聲"],
+  ])("is not told of where no more than %s differs", async (_, listed, title) => expect(await differing(listed, title)).toBeUndefined());
 });
 
 describe("a chapter that ends in a title or a number", () => {

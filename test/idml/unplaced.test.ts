@@ -3,14 +3,14 @@ import type { PageCandidates } from "../../src/idml/candidates.js";
 import type { BookPara } from "../../src/idml/read.js";
 import type { Box } from "../../src/idml/types.js";
 import { unplacedOn } from "../../src/idml/unplaced.js";
-import { LINES, make, plain } from "../helpers/make-book.js";
+import { chapter, LINES, make, plain } from "../helpers/make-book.js";
 import { para, type ItemSpec } from "../helpers/make-idml.js";
 
 const box = (x0: number, y0: number, x1: number, y1: number): Box => ({ x0, y0, x1, y1 });
 type Text = [text: string, box: Box, more?: Partial<BookPara>];
 
 /** What stays of the pictures of a page with these words, `there` being the box of one that is in the book. */
-function left(texts: Text[], { pictures = [box(100, 100, 300, 300)], there = [] as Box[], titles = [] as number[] } = {}) {
+function left(texts: Text[], { pictures = [box(100, 100, 300, 300)], there = [] as Box[], titles = [] as number[], listed = [] as number[] } = {}) {
   const paragraphs = texts.map(([text, , more], i) => ({ story: `s${i}`, isPlaced: true, isCaption: false, table: null, inlines: [{ kind: "text", text }], ...more })) as unknown as BookPara[];
   const page = {
     number: 7, trim: box(0, 0, 400, 600),
@@ -19,7 +19,7 @@ function left(texts: Text[], { pictures = [box(100, 100, 300, 300)], there = [] 
       ...texts.map(([text, own], i) => ({ id: `T${i}`, kind: "text", box: own, share: 0.01, text, paragraphs: [i], isTaken: false })),
     ],
   } as unknown as PageCandidates;
-  return unplacedOn(page, paragraphs, there.map((own) => ({ number: 7, box: own })), new Set(titles), new Set(), 10);
+  return unplacedOn(page, paragraphs, there.map((own) => ({ number: 7, box: own })), new Set(titles), new Set(), 10, new Set(listed));
 }
 const LABELS: Text[] = [["毒牙", box(120, 120, 150, 130)], ["毒腺", box(200, 150, 230, 160)], ["毒液管", box(150, 200, 190, 210)]];
 const NAME: Text = ["毒蛇的身體構造", box(140, 315, 260, 330)];
@@ -79,6 +79,29 @@ describe("a picture in a box that is not in the book", () => {
     expect(Math.max(...at.slice(1, 4))).toBeLessThan(at[4]!);
     expect(/<div class="box box-left[^]*?<\/div>/.exec(html)![0]).not.toMatch(/毒/);
     expect(report.find(({ code }) => code === "picture-words-left")).toMatchObject({ level: "yellow", pages: [1], detail: "PDF 第 1 頁：圖內 3 段文字，圖說「毒蛇的身體構造」" });
+  });
+});
+
+describe("a picture under the list of contents that is not in the book", () => {
+  it("has no words left in the text, as the list is not there", async () => {
+    const entries = ["山谷", "鐘聲", "細雨"].map((name, i) => `${i + 1} ${name} ${i + 2}`);
+    const { html, report, read } = await make([
+      { story: para("目錄"), print: [[40, 80, "目錄"], ...entries.map((line, i): [number, number, string] => [120, 320 + i * 35, line])] },
+      ...["1 山谷", "2 鐘聲", "3 細雨"].map((name, i) => chapter(name, LINES[i]!)),
+    ], {
+      stories: Object.fromEntries(entries.map((line, i) => [`n${i}`, para(line)])),
+      items: entries.map((_, i): ItemSpec => ({ page: 0, story: `n${i}`, box: [120, 312 + i * 35, 180, 326 + i * 35] })),
+      images: { 1: [{ box: [100, 300, 300, 440], size: [800, 600] }] } as never,
+    });
+    expect(read.contents.size).toBeGreaterThanOrEqual(3);
+    expect(html).not.toContain(entries[0]);
+    expect(report.map(({ code }) => code)).not.toContain("picture-words-left");
+  });
+
+  it("has those left that are no part of the list", () => {
+    const entry: Text = ["3 細雨 4", box(200, 250, 260, 260)];
+    expect(left([...LABELS, entry], { listed: [3] })).toEqual([{ number: 7, labels: [0, 1, 2], caption: [] }]);
+    expect(left(LABELS, { listed: [0, 1, 2] })).toEqual([]);
   });
 });
 
