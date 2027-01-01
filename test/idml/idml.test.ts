@@ -628,8 +628,8 @@ describe("a book from InDesign", () => {
       // Every page looks the same, and takes long to draw.
       const render: typeof pdf.render = async (_, scale) => {
         drawn.set(scale, drawn.get(scale) ?? paint(scale));
-        const { data, ...size } = await drawn.get(scale)!;
-        return { ...size, data: data.slice() };
+        const { width, height, data } = await drawn.get(scale)!;
+        return { width, height, data: data.slice() };
       };
       return make(book({ ...more, items: [...(more.items ?? []), ...pages.map((page): ItemSpec => ({ page, box: [...box], file: "a.png", id: `p${page}` }))] }), { ...pdf, render, renderWithout: render });
     };

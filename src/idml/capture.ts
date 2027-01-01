@@ -271,7 +271,7 @@ function untinted(picture: Raster): Raster {
   if (coloured > all * TINTED_SHARE || pale > all * PALE.share) return picture;
   const out = new Uint8ClampedArray(data);
   for (let i = 0; i < out.length; i += 4) out[i] = out[i + 1] = out[i + 2] = Math.round(0.2126 * data[i]! + 0.7152 * data[i + 1]! + 0.0722 * data[i + 2]!);
-  return { ...picture, data: out };
+  return { width: picture.width, height: picture.height, data: out };
 }
 
 /** Whether nothing but one colour is there. */
@@ -624,8 +624,8 @@ function pageCutter(book: IdmlBook, pdf: PdfSource, processor: ImageProcessor): 
         const drawn = await draw(number, by, without);
         const marks = (kind === "page" ? pieces[0]!.marks ?? [] : kind === "table" ? [] : running[0]!).filter((mark) => isOver(drawn, mark));
         // The lines of a form may be at one place on many pages, and are its own.
-        // The page is kept as it is for what else is cut out of it.
-        const page = marks.length ? { ...drawn, data: drawn.data.slice() } : drawn;
+        // The page is kept as it is for what else is cut out of it. The size of an `ImageData` is not its own to be spread.
+        const page = marks.length ? { width: drawn.width, height: drawn.height, data: drawn.data.slice() } : drawn;
         for (const mark of marks) coverUp(page, scaled(mark, by), THIN_MARK * by);
         if (kind === "page") return cropped(page, at);
         return (isDrawn ? drawingIn : pictureIn)(page, at, trimOf(number, by), by, running[0]!.map((one) => inPixels(one, by)));

@@ -1,5 +1,5 @@
 import JSZip from "jszip";
-import type { PdfSource } from "../../src/tables/pdf.js";
+import type { PdfSource, Raster } from "../../src/tables/pdf.js";
 
 /** Pages are this large, in points. */
 export const PAGE = { width: 400, height: 600 };
@@ -89,12 +89,25 @@ export async function makeIdml({ pages, stories, items, masterStories = [], styl
   return zip.generateAsync({ type: "uint8array" });
 }
 
+/** A page as a browser draws one: the width and height of an `ImageData` are no properties of its own, so a copy by spreading it has none. */
+class DrawnPage implements Raster {
+  readonly #size: [number, number];
+  readonly #data: Uint8ClampedArray;
+  constructor(width: number, height: number, data: Uint8ClampedArray) {
+    this.#size = [width, height];
+    this.#data = data;
+  }
+  get width(): number { return this.#size[0]; }
+  get height(): number { return this.#size[1]; }
+  get data(): Uint8ClampedArray { return this.#data; }
+}
+
 /** Draws a page in the colours that `at` gives from its left to its right. */
 export const paintedRender = (at: (x: number, y: number) => number[]): PdfSource["render"] => (_, scale) => {
   const [width, height] = [Math.ceil(PAGE.width * scale), Math.ceil(PAGE.height * scale)];
   const data = new Uint8ClampedArray(width * height * 4);
   for (let i = 0; i < width * height; i += 1) data.set([...at(i % width, Math.floor(i / width)), 255], i * 4);
-  return Promise.resolve({ width, height, data });
+  return Promise.resolve(new DrawnPage(width, height, data));
 };
 
 /** A PDF as pdf.js reads it: the lines of each page with where they stand from its top left, `margins` being what is outside the cut. */
@@ -130,7 +143,7 @@ export function fakePdf(pages: [x: number, y: number, text: string, length?: num
         const [x0, y0, x1, y1] = box.map((value, i) => Math.round((value + (i % 2 ? top : left)) * scale)) as [number, number, number, number];
         for (let y = y0; y < y1; y += 1) for (let x = x0; x < x1; x += 1) raster.data.set(isPlain ? [200, 180 + (x % 4) * 4, 160, 255] : [200, (x * 7) % 200, (y * 5) % 200, 255], (y * raster.width + x) * 4);
       }
-      return Promise.resolve(raster);
+      return Promise.resolve(new DrawnPage(raster.width, raster.height, raster.data));
     },
   };
 }
