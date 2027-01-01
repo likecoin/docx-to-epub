@@ -276,3 +276,80 @@ describe("notes that are counted through the book", () => {
     expect(shown).toEqual(["1", "＊", "2", "＊", "3"]);
   });
 });
+
+describe("notes of signs in frames on page after page", () => {
+  const at = (line: number, sign: string): string => `${LINES[line]!.slice(0, 6)}${sign}${LINES[line]!.slice(6)}`;
+  const notes = (page: number, lines: string[]): Text => ({ on: [[page, 480, lines]], size: 7 });
+  const shown = ({ html }: Awaited<ReturnType<typeof book>>): string[] => [...html.matchAll(/role="doc-noteref" title="([^"]+)"/g)].map(([, one]) => one!);
+  const REST = [notes(2, ["②鐘在塔上。"]), notes(3, ["③船在湖邊。"]), notes(4, ["④麥在田裡。"])];
+  const LATER: Text["on"] = [[2, 40, [at(2, "②")]], [3, 40, [at(3, "③")]], [4, 40, [at(4, "④")]]];
+
+  it("are linked, those of stars beside those of numbers in circles", async () => {
+    const made = await book(5, [{ on: [[0, 40, [at(0, "＊"), at(1, "①")]], ...LATER] }, notes(0, ["＊橋在村口。", "①霧在山上。"]), ...REST]);
+    expect(shown(made)).toHaveLength(5);
+    expect(made.notes).toEqual(expect.arrayContaining(["橋在村口。", "霧在山上。", "鐘在塔上。", "船在湖邊。", "麥在田裡。"]));
+    expect(made.texts.some((text) => /^[＊①-④]/.test(text))).toBe(false);
+    expect(made.item("typed-notes-unlinked")).toBeUndefined();
+    proved(made);
+  });
+
+  it("are linked from the page before or after, and by their order where a sign comes again", async () => {
+    const made = await book(5, [{ on: [[0, 40, [at(0, "＊")]], [1, 40, [at(1, "＊")]], ...LATER] }, notes(1, ["＊橋在村口。", "＊霧在山上。"]), ...REST.slice(0, 2), notes(3, ["④麥在田裡。"])]);
+    expect(shown(made)).toHaveLength(5);
+    expect(made.html.indexOf("橋在村口")).toBeLessThan(made.html.indexOf("霧在山上"));
+    proved(made);
+  });
+
+  it("are each linked on their own pages, though a mark without a note and a note without a mark make as many of both", async () => {
+    const count = 12;
+    const stars = Array.from({ length: count }, (_, page): Text["on"][number] => [page, 40, [`第${page}天。${page === count - 1 ? LINES[5] : at(page % 6, "＊")}`, page ? LINES[5]! : at(5, "＊")]]);
+    const made = await book(count, [{ on: stars }, ...stars.map(([page]) => notes(page, [`＊註文${page}號。`]))]);
+    expect(made.links).toBe(count - 2);
+    for (let page = 1; page < count - 1; page += 1) {
+      const id = new RegExp(`第 ${page} 天。.{0,60}?<a[^>]*href="#([^"]+)"`).exec(made.html)?.[1];
+      expect(made.html.split(`id="${id}"`)[1]!.slice(0, 300)).toContain(`註文 ${page} 號`);
+    }
+    expect(made.item("typed-notes-loose")).toMatchObject({ level: "yellow", pages: [1, count] });
+  });
+
+  it("are told of where a sign stands more often than its note, or the note is there twice", async () => {
+    const twice = await book(5, [{ on: [[0, 40, [at(0, "①"), at(1, "①")]], ...LATER] }, notes(0, ["①霧在山上。"]), ...REST, notes(1, ["⑤雪在村口。"])]);
+    expect(twice.links).toBe(0);
+    const again = await book(6, [{ on: [[0, 40, [at(0, "①")]], ...LATER, [5, 40, [at(5, "⑤")]]] }, notes(0, ["①霧在山上。"]), ...REST, notes(5, ["⑤雪在村口。", "④麥在田裡。"])]);
+    expect(again.links).toBe(5);
+    expect(again.item("typed-notes-loose")).toMatchObject({ level: "yellow", pages: [6] });
+    proved(again);
+  });
+
+  it("are linked after a word that ends as a figure is called", async () => {
+    const made = await book(5, [{ on: [[0, 40, ["牧人在山谷發表①，遠處傳來鐘聲。"]], ...LATER] }, notes(0, ["①霧在山上。"]), ...REST]);
+    expect(made.links).toBe(4);
+    proved(made);
+  });
+
+  it("take along what goes on over the page", async () => {
+    const made = await book(5, [{ on: [[0, 40, [at(0, "①")]], ...LATER] }, { on: [[0, 480, ["①霧在山上。"]], [1, 480, ["霧又散了。"]]], size: 7 }, ...REST]);
+    expect(made.notes).toContain("霧在山上。|霧又散了。");
+    proved(made);
+  });
+
+  it("do not take the mark that a titled list has", async () => {
+    const made = await book(6, [{ on: [[0, 40, [at(0, "①"), at(1, "②"), at(5, "③")]], [1, 40, ["註釋", "①橋在村口。", "②雨在屋簷。", "③雪在窗前。"]], ...LATER.map(([page, y, lines]): Text["on"][number] => [page + 1, y, lines])] }, notes(1, ["①霧在山上。"]), ...REST.map(({ on: [[page, y, lines]] = [], size }): Text => ({ on: [[page! + 1, y!, lines!]], size: size! }))]);
+    expect(made.texts.join("")).toContain("牧人趕着羊群走過木橋");
+    proved(made);
+  });
+
+  it("stay linked where one stands out of turn, alone with its mark", async () => {
+    const made = await book(5, [{ on: [[0, 40, [at(0, "②"), at(1, "③"), at(5, "①")]], ...LATER] }, notes(0, ["①橋在村口。", "②霧在山上。", "③雪在窗前。"]), ...REST]);
+    expect(made.links).toBe(6);
+    proved(made);
+  });
+
+  it("are not taken from a list in the text, a figure or a few frames", async () => {
+    const list = await book(5, [{ on: [[0, 40, [`${LINES[0]}：①霧；②鐘；③船。`, LINES[1]!]], [2, 40, [`如圖②，${LINES[2]}`]], [3, 40, [LINES[3]!]], [4, 40, [LINES[4]!]]] }, ...REST]);
+    expect(list.links).toBe(0);
+    expect(list.texts.join("")).toContain("①霧；②鐘；③船");
+    const few = await book(5, [{ on: [[0, 40, [LINES[0]!]], ...LATER] }, ...REST.slice(0, 2)]);
+    expect(few.links).toBe(0);
+  });
+});
